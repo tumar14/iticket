@@ -1,14 +1,19 @@
+import { readFile } from 'node:fs/promises';
 import pg from 'pg';
 
 // bigint ids and counts fit comfortably in a JS number at this scale.
 pg.types.setTypeParser(20, Number);
 
-// Connection settings come from the standard PG* env vars; the password is read from PGPASSFILE.
+// The password is read from the file named by PGPASSWORD_FILE (chmod 600), never from an env var or command line.
+// Without it, pg falls back to PGPASSFILE / ~/.pgpass for local development.
+const passwordFile = process.env.PGPASSWORD_FILE;
+
 export const pool = new pg.Pool({
   host: process.env.PGHOST ?? 'localhost',
   port: Number(process.env.PGPORT ?? 5432),
   user: process.env.PGUSER,
   database: process.env.PGDATABASE,
+  ...(passwordFile ? { password: async () => (await readFile(passwordFile, 'utf8')).replace(/\r?\n$/, '') } : {}),
   max: 10,
 });
 

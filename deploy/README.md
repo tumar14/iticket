@@ -1,0 +1,92 @@
+# Deploying iTicket
+
+Target: one Ubuntu 24.04 server running Node 24, PostgreSQL 16 or newer, nginx and systemd. Replace `iticket.example.com` and every `YOUR_PASSWORD` placeholder. Passwords go in files with mode 600, never on a command line.
+
+## 1. Server setup
+
+1. Install `postgresql nginx` from apt. Install Node 24 from the official tarball and verify its published checksum.
+2. Create the service user and folders:
+   ```bash
+   sudo useradd --system --home /opt/iticket --shell /usr/sbin/nologin iticket
+   sudo mkdir -p /opt/iticket /etc/iticket /var/backups/iticket
+   sudo chown iticket:iticket /var/backups/iticket
+   ```
+3. Create the database role and database. Type the password at the `\password` prompt so it is not stored in shell history:
+   ```bash
+   sudo -u postgres psql -c "CREATE ROLE iticket_app LOGIN"
+   sudo -u postgres psql -c "\password iticket_app"
+   sudo -u postgres psql -c "CREATE DATABASE iticket OWNER iticket_app"
+   ```
+4. Put the same password in `/etc/iticket/db.password` with an editor, then:
+   ```bash
+   sudo chown iticket:iticket /etc/iticket/db.password && sudo chmod 600 /etc/iticket/db.password
+   ```
+
+## 2. Install the app
+
+1. Copy the repository to `/opt/iticket`, then install pinned dependencies:
+   ```bash
+   cd /opt/iticket/backend && sudo -u iticket npm ci --omit=dev --ignore-scripts
+   ```
+2. `sudo install -o root -g iticket -m 640 /opt/iticket/deploy/iticket.env.example /etc/iticket/iticket.env` and edit it.
+3. Apply the schema (safe to re-run; each migration commits together with its record):
+   ```bash
+   sudo -u iticket bash -c 'set -a; . /etc/iticket/iticket.env; set +a; cd /opt/iticket/backend && node src/migrate.js'
+   ```
+4. Create the first company and owner. Write the owner password to a file (mode 600) first:
+   ```bash
+   sudo -u iticket bash -c 'set -a; . /etc/iticket/iticket.env; set +a; cd /opt/iticket/backend && node scripts/create-company.js "Company name" "Owner name" owner@example.com /etc/iticket/owner.password'
+   sudo shred -u /etc/iticket/owner.password
+   ```
+5. Start the service:
+   ```bash
+   sudo cp /opt/iticket/deploy/iticket.service /etc/systemd/system/
+   sudo systemctl daemon-reload && sudo systemctl enable --now iticket
+   ```
+
+## 3. HTTPS with nginx
+
+1. Get a certificate for the domain (certbot or your CA).
+2. `sudo cp /opt/iticket/deploy/nginx-iticket.conf /etc/nginx/conf.d/iticket.conf`, edit the domain, then `sudo nginx -t && sudo systemctl reload nginx`.
+3. Check: `curl https://iticket.example.com/health` returns `{"ok":true}`.
+
+The app trusts `X-Forwarded-For` only because nginx overwrites it. Do not expose port 3000 to the network.
+
+## 4. Backups
+
+1. Create `/etc/iticket/pgpass` (owner `iticket`, mode 600) with one line: `127.0.0.1:5432:iticket:iticket_app:YOUR_PASSWORD`.
+2. Add to the `iticket` user's crontab (`sudo -u iticket crontab -e`):
+   ```
+   15 2 * * * PGHOST=127.0.0.1 PGUSER=iticket_app PGDATABASE=iticket PGPASSFILE=/etc/iticket/pgpass /opt/iticket/deploy/backup.sh
+   ```
+3. Copy `/var/backups/iticket` to another machine. Practise a restore (`pg_restore -d <new db> file.dump`) before you need it.
+
+## 5. Updating
+
+Copy the new code, run `npm ci --omit=dev --ignore-scripts`, run the migration command from step 2.3, then `sudo systemctl restart iticket`. Name the rollback before each update: the previous code plus the latest backup.
+
+## 6. Android release build
+
+1. Create the signing key once, on a trusted machine. `keytool` prompts for the passwords:
+   ```bash
+   keytool -genkey -v -keystore iticket-release.jks -keyalg RSA -keysize 2048 -validity 10000 -alias iticket
+   ```
+2. Store the keystore and its passwords in Vaultwarden. Losing the key means existing phones can never receive an update.
+3. Create `conductor_app/android/key.properties` (git-ignored):
+   ```
+   storeFile=C:/path/to/iticket-release.jks
+   storePassword=YOUR_PASSWORD
+   keyAlias=iticket
+   keyPassword=YOUR_PASSWORD
+   ```
+4. Build, pointing at the live server (must be HTTPS):
+   ```bash
+   cd conductor_app && flutter build apk --release --dart-define=API_BASE=https://iticket.example.com
+   ```
+   The APK is `build/app/outputs/flutter-apk/app-release.apk`. Without `key.properties` the build refuses to run.
+
+## Before go-live (Eswatini)
+
+- Fares: confirm with the Road Transportation Board which fares operators may set or change. Test fares in this repository are illustrative.
+- Personal data: passenger names, phone numbers and bus GPS history are personal data. Check retention, consent notices and access rules against the Data Protection Act, 2022.
+- Mobile money and card payments need their own provider agreements before they are added.

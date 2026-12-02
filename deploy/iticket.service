@@ -1,0 +1,27 @@
+[Unit]
+Description=iTicket API
+After=network.target postgresql.service
+Wants=postgresql.service
+
+[Service]
+Type=simple
+User=iticket
+Group=iticket
+WorkingDirectory=/opt/iticket/backend
+EnvironmentFile=/etc/iticket/iticket.env
+ExecStart=/usr/bin/node src/server.js
+Restart=on-failure
+RestartSec=3
+
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+ReadOnlyPaths=/opt/iticket /etc/iticket
+
+[Install]
+WantedBy=multi-user.target
