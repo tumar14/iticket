@@ -42,10 +42,13 @@ export function int(value, field, { min, max }) {
   return value;
 }
 
-export function optionalNumber(value, field, { min, max }) {
-  if (value == null) return null;
+export function number(value, field, { min, max }) {
   if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max) throw bad(field, `must be a number from ${min} to ${max}`);
   return value;
+}
+
+export function optionalNumber(value, field, range) {
+  return value == null ? null : number(value, field, range);
 }
 
 export function optionalDate(value, field) {

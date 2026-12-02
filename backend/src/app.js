@@ -3,7 +3,9 @@ import { login, logout, requireAuth } from './auth.js';
 import { errorHandler, HttpError } from './errors.js';
 import { rateLimit } from './ratelimit.js';
 import * as admin from './admin.js';
+import * as reports from './reports.js';
 import * as svc from './service.js';
+import * as tracking from './tracking.js';
 import * as v from './validate.js';
 
 const STAFF = ['conductor', 'owner', 'admin'];
@@ -41,6 +43,41 @@ export function createApp({ loginLimit = 10, publicLimit = 60 } = {}) {
 
   app.get('/trips/:id/dashboard', requireAuth(...STAFF), async (req, res) => {
     res.json(await svc.tripDashboard({ companyId: req.user.companyId, tripId: v.id(req.params.id, 'id') }));
+  });
+
+  app.get('/setup-options', requireAuth(...STAFF), async (req, res) => res.json(await reports.setupOptions(req.user.companyId)));
+
+  app.get('/trips/:id/pack', requireAuth(...STAFF), async (req, res) => {
+    res.json(await reports.tripPack(req.user.companyId, v.id(req.params.id, 'id')));
+  });
+
+  app.get('/trips/:id/report', requireAuth(...STAFF), async (req, res) => {
+    res.json(await reports.tripReport(req.user.companyId, v.id(req.params.id, 'id')));
+  });
+
+  app.post('/trips/:id/locations', requireAuth(...STAFF), async (req, res) => {
+    const b = v.body(req);
+    if (!Array.isArray(b.points) || b.points.length < 1 || b.points.length > 200) {
+      throw new HttpError(400, 'BAD_INPUT', 'points: provide 1 to 200 locations');
+    }
+    const now = Date.now();
+    const points = b.points.map((p, i) => {
+      const recordedAt = v.optionalDate(p?.recordedAt, `points[${i}].recordedAt`);
+      if (!recordedAt || recordedAt.getTime() > now + 300_000 || recordedAt.getTime() < now - 86_400_000) {
+        throw new HttpError(400, 'BAD_INPUT', `points[${i}].recordedAt: must be within the last 24 hours`);
+      }
+      return {
+        recordedAt,
+        latitude: v.number(p.latitude, `points[${i}].latitude`, { min: -90, max: 90 }),
+        longitude: v.number(p.longitude, `points[${i}].longitude`, { min: -180, max: 180 }),
+        speedKmh: v.optionalNumber(p.speedKmh, `points[${i}].speedKmh`, { min: 0, max: 300 }),
+      };
+    });
+    res.status(201).json(await tracking.recordLocations({ companyId: req.user.companyId, tripId: v.id(req.params.id, 'id'), points }));
+  });
+
+  app.get('/trips/:id/alerts', requireAuth(...STAFF), async (req, res) => {
+    res.json(await tracking.destinationAlerts({ companyId: req.user.companyId, tripId: v.id(req.params.id, 'id') }));
   });
 
   app.post('/trips/:id/complete', requireAuth(...STAFF), async (req, res) => {
@@ -141,6 +178,13 @@ export function createApp({ loginLimit = 10, publicLimit = 60 } = {}) {
       amountCents: v.cents(b.amountCents, 'amountCents'),
       effectiveFrom: v.optionalDate(b.effectiveFrom, 'effectiveFrom'),
     }));
+  });
+
+  adm.get('/fleet', async (req, res) => res.json(await tracking.fleetOverview(req.user.companyId)));
+  adm.get('/reports/revenue', async (req, res) => {
+    const to = v.optionalDate(req.query.to, 'to') ?? new Date();
+    const from = v.optionalDate(req.query.from, 'from') ?? new Date(to.getTime() - 30 * 86_400_000);
+    res.json(await reports.revenueReport(req.user.companyId, from, to));
   });
 
   adm.get('/staff', async (req, res) => res.json(await admin.listStaff(req.user.companyId)));
