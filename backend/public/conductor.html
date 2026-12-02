@@ -1,0 +1,51 @@
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0a6e4f">
+<link rel="icon" href="data:,">
+<title>iTicket Conductor</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="stylesheet" href="/app.css">
+<div class="bar">
+  <strong id="who">iTicket</strong>
+  <span id="net" class="pill"></span>
+  <button id="syncBtn" class="secondary hidden" type="button">Sync</button>
+  <button id="logoutBtn" class="secondary hidden" type="button">Sign out</button>
+</div>
+<main>
+  <div id="msg" class="msg hidden" role="status"></div>
+
+  <form id="loginForm" class="card">
+    <h2>Sign in</h2>
+    <label for="login">Email or phone</label>
+    <input id="login" autocomplete="username" required>
+    <label for="password">Password</label>
+    <input id="password" type="password" autocomplete="current-password" required>
+    <button type="submit">Sign in</button>
+  </form>
+
+  <form id="startForm" class="card hidden">
+    <h2>Start a trip</h2>
+    <label for="bus">Bus</label><select id="bus"></select>
+    <label for="route">Route</label><select id="route"></select>
+    <label for="direction">Direction</label>
+    <select id="direction"><option value="outbound">Outbound (first stop to last)</option><option value="inbound">Inbound (last stop to first)</option></select>
+    <button type="submit">Start trip</button>
+  </form>
+
+  <section id="trip" class="hidden">
+    <div class="card" id="summary"></div>
+    <div id="alerts"></div>
+    <div id="rejected"></div>
+    <div class="card"><h2>Seats</h2><div id="seats" class="grid"></div><button id="standingBtn" class="secondary" type="button">Add standing passenger</button></div>
+    <form id="addForm" class="card hidden">
+      <h2 id="addTitle"></h2>
+      <label for="aBoard">Boarding at</label><select id="aBoard"></select>
+      <label for="aAlight">Going to</label><select id="aAlight"></select>
+      <label for="aName">Name (optional)</label><input id="aName" maxlength="100">
+      <div id="aFare" class="fare"></div>
+      <div class="row"><button type="submit" id="aIssue" disabled>Issue ticket</button><button type="button" id="aCancel" class="secondary">Close</button></div>
+    </form>
+    <div class="card"><h2>Passengers</h2><div id="tickets"></div></div>
+    <button id="completeBtn" class="danger" type="button">Close trip</button>
+  </section>
+</main>
+<script type="module" src="/conductor.js"></script>

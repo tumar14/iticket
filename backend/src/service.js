@@ -112,6 +112,7 @@ export async function issueTicket({ companyId, tripId, seatId, boardStopId, alig
 const TICKET_SELECT = `
   SELECT t.id, t.ticket_no AS "ticketNo", t.trip_id AS "tripId", t.seat_id AS "seatId", s.seat_number AS "seatNumber",
          t.passenger_name AS "passengerName", t.status, t.source,
+         t.board_stop_id AS "boardStopId", t.alight_stop_id AS "alightStopId",
          bs.name AS "boardStop", als.name AS "alightStop", t.fare_cents AS "fareCents",
          COALESCE((SELECT sum(p.amount_cents) FROM payments p WHERE p.ticket_id = t.id), 0) AS "paidCents",
          t.created_at AS "createdAt", t.alighted_at AS "alightedAt"

@@ -145,10 +145,12 @@ export async function tripPack(companyId, tripId) {
   };
 }
 
-export async function setupOptions(companyId) {
-  const [buses, routes] = await Promise.all([
+export async function setupOptions(user) {
+  const companyId = user.companyId;
+  const [buses, routes, active] = await Promise.all([
     pool.query('SELECT id, registration FROM buses WHERE company_id = $1 AND active ORDER BY registration', [companyId]),
     pool.query('SELECT id, name FROM routes WHERE company_id = $1 AND active ORDER BY name', [companyId]),
+    pool.query("SELECT id FROM trips WHERE company_id = $1 AND conductor_id = $2 AND status = 'active' LIMIT 1", [companyId, user.id]),
   ]);
-  return { buses: buses.rows, routes: routes.rows };
+  return { buses: buses.rows, routes: routes.rows, activeTripId: active.rows[0]?.id ?? null };
 }

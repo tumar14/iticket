@@ -1,0 +1,24 @@
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Your seat ticket</title>
+<link rel="stylesheet" href="/app.css">
+<main>
+  <h1 id="title">Loading...</h1>
+  <div id="msg" class="msg hidden" role="status"></div>
+
+  <form id="form" class="card hidden">
+    <h2 id="seatline"></h2>
+    <label for="name">Your name (optional)</label>
+    <input id="name" maxlength="100" autocomplete="name">
+    <label for="board">Where are you getting on?</label>
+    <select id="board"></select>
+    <label for="alight">Where are you going?</label>
+    <select id="alight"></select>
+    <div id="fare" class="fare" aria-live="polite"></div>
+    <p class="muted">The conductor will collect your fare. You can pay cash.</p>
+    <button id="confirm" type="submit" disabled>Confirm my journey</button>
+  </form>
+
+  <section id="ticket" class="card hidden"></section>
+</main>
+<script src="/passenger.js"></script>

@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { login, logout, requireAuth } from './auth.js';
 import { errorHandler, HttpError } from './errors.js';
@@ -15,7 +16,23 @@ export function createApp({ loginLimit = 10, publicLimit = 60 } = {}) {
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', process.env.TRUST_PROXY === '1');
+  app.use((_req, res, next) => {
+    res.set({
+      'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+      'X-Content-Type-Options': 'nosniff',
+      'Referrer-Policy': 'no-referrer',
+    });
+    next();
+  });
   app.use(express.json({ limit: '50kb' }));
+
+  const pages = fileURLToPath(new URL('../public/', import.meta.url));
+  const page = (file) => (_req, res) => res.sendFile(file, { root: pages });
+  app.get('/s/:token', page('passenger.html'));
+  app.get('/conductor', page('conductor.html'));
+  app.get('/owner', page('owner.html'));
+  app.get('/shared/fare.js', (_req, res) => res.sendFile(fileURLToPath(new URL('./fare.js', import.meta.url))));
+  app.use(express.static(pages, { index: false, maxAge: 0 }));
 
   app.get('/health', (_req, res) => res.json({ ok: true }));
 
@@ -45,7 +62,7 @@ export function createApp({ loginLimit = 10, publicLimit = 60 } = {}) {
     res.json(await svc.tripDashboard({ companyId: req.user.companyId, tripId: v.id(req.params.id, 'id') }));
   });
 
-  app.get('/setup-options', requireAuth(...STAFF), async (req, res) => res.json(await reports.setupOptions(req.user.companyId)));
+  app.get('/setup-options', requireAuth(...STAFF), async (req, res) => res.json(await reports.setupOptions(req.user)));
 
   app.get('/trips/:id/pack', requireAuth(...STAFF), async (req, res) => {
     res.json(await reports.tripPack(req.user.companyId, v.id(req.params.id, 'id')));

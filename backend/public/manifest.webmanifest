@@ -1,0 +1,10 @@
+{
+  "name": "iTicket Conductor",
+  "short_name": "iTicket",
+  "start_url": "/conductor",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f5f6f8",
+  "theme_color": "#0a6e4f",
+  "icons": []
+}

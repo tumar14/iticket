@@ -1,0 +1,24 @@
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>iTicket Owner Dashboard</title>
+<link rel="stylesheet" href="/app.css">
+<div class="bar"><strong>iTicket Owner</strong><button id="logoutBtn" class="secondary hidden" type="button">Sign out</button></div>
+<main class="wide">
+  <div id="msg" class="msg hidden" role="status"></div>
+  <form id="loginForm" class="card">
+    <h2>Sign in</h2>
+    <label for="login">Email</label><input id="login" autocomplete="username" required>
+    <label for="password">Password</label><input id="password" type="password" autocomplete="current-password" required>
+    <button type="submit">Sign in</button>
+  </form>
+  <div id="app" class="hidden">
+    <div class="card"><h2>Fleet</h2><div class="scroll" id="fleet"></div><p class="muted">Updates every 30 seconds.</p></div>
+    <form id="rangeForm" class="card">
+      <h2>Revenue</h2>
+      <div class="row"><div><label for="from">From</label><input id="from" type="date"></div><div><label for="to">To</label><input id="to" type="date"></div></div>
+      <button type="submit">Show report</button>
+    </form>
+    <div id="report"></div>
+  </div>
+</main>
+<script src="/owner.js"></script>
