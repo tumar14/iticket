@@ -1,0 +1,277 @@
+import { pool, withTransaction } from './db.js';
+import { HttpError } from './errors.js';
+import { quoteFare, orderedStops, computeChange } from './fare.js';
+
+const PG_EXCLUSION = '23P01';
+const PG_UNIQUE = '23505';
+
+async function loadRouteData(db, routeId) {
+  const [stops, rules] = await Promise.all([
+    db.query(
+      `SELECT rs.stop_id AS "stopId", rs.sequence, rs.distance_from_start_m AS "distanceFromStartM", s.name
+         FROM route_stops rs JOIN stops s ON s.id = rs.stop_id
+        WHERE rs.route_id = $1 ORDER BY rs.sequence`,
+      [routeId],
+    ),
+    db.query(
+      `SELECT id, stop_a_id AS "stopAId", stop_b_id AS "stopBId", amount_cents AS "amountCents",
+              effective_from AS "effectiveFrom", effective_to AS "effectiveTo"
+         FROM fare_rules WHERE route_id = $1`,
+      [routeId],
+    ),
+  ]);
+  return { stops: stops.rows, fareRules: rules.rows };
+}
+
+async function getTrip(db, tripId, companyId) {
+  const { rows } = await db.query(
+    `SELECT t.id, t.company_id AS "companyId", t.bus_id AS "busId", t.route_id AS "routeId",
+            t.direction, t.status, b.registration, b.seat_count AS "seatCount",
+            b.standing_capacity AS "standingCapacity"
+       FROM trips t JOIN buses b ON b.id = t.bus_id
+      WHERE t.id = $1 AND t.company_id = $2`,
+    [tripId, companyId],
+  );
+  if (!rows[0]) throw new HttpError(404, 'TRIP_NOT_FOUND', 'Trip not found');
+  return rows[0];
+}
+
+export async function startTrip(user, { busId, routeId, direction, driverId }) {
+  try {
+    return await withTransaction(async (db) => {
+      const bus = await db.query('SELECT id FROM buses WHERE id = $1 AND company_id = $2 AND active', [busId, user.companyId]);
+      const route = await db.query('SELECT id FROM routes WHERE id = $1 AND company_id = $2 AND active', [routeId, user.companyId]);
+      if (!bus.rows[0]) throw new HttpError(404, 'BUS_NOT_FOUND', 'Bus not found');
+      if (!route.rows[0]) throw new HttpError(404, 'ROUTE_NOT_FOUND', 'Route not found');
+      if (driverId != null) {
+        const d = await db.query(`SELECT id FROM users WHERE id = $1 AND company_id = $2 AND role = 'driver' AND active`, [driverId, user.companyId]);
+        if (!d.rows[0]) throw new HttpError(404, 'DRIVER_NOT_FOUND', 'Driver not found');
+      }
+      const { rows } = await db.query(
+        `INSERT INTO trips (company_id, bus_id, route_id, direction, driver_id, conductor_id, status, departed_at)
+         VALUES ($1,$2,$3,$4,$5,$6,'active', now())
+         RETURNING id, bus_id AS "busId", route_id AS "routeId", direction, status, departed_at AS "departedAt"`,
+        [user.companyId, busId, routeId, direction, driverId ?? null, user.role === 'conductor' ? user.id : null],
+      );
+      return rows[0];
+    });
+  } catch (err) {
+    if (err.code === PG_UNIQUE) throw new HttpError(409, 'BUS_BUSY', 'This bus already has an active trip');
+    throw err;
+  }
+}
+
+export async function issueTicket({ companyId, tripId, seatId, boardStopId, alightStopId, passengerName, source, issuedBy, clientTicketId }) {
+  const existing = await findTicketByClientId(companyId, clientTicketId);
+  if (existing) return { ticket: existing, created: false };
+
+  try {
+    return await withTransaction(async (db) => {
+      const trip = await getTrip(db, tripId, companyId);
+      if (trip.status !== 'active') throw new HttpError(409, 'TRIP_NOT_ACTIVE', 'Trip is not active');
+
+      const { stops, fareRules } = await loadRouteData(db, trip.routeId);
+      const q = quoteFare({ stops, direction: trip.direction, fareRules, boardStopId, alightStopId, at: new Date() });
+
+      if (seatId != null) {
+        const seat = await db.query('SELECT id, blocked FROM seats WHERE id = $1 AND bus_id = $2', [seatId, trip.busId]);
+        if (!seat.rows[0]) throw new HttpError(422, 'SEAT_NOT_ON_BUS', 'Seat does not belong to this bus');
+        if (seat.rows[0].blocked) throw new HttpError(409, 'SEAT_BLOCKED', 'Seat is not available');
+      } else {
+        const standing = await db.query(
+          `SELECT count(*) AS n FROM tickets
+            WHERE trip_id = $1 AND seat_id IS NULL AND status <> 'cancelled'
+              AND board_pos < $3 AND $2 < alight_pos`,
+          [tripId, q.boardPos, q.alightPos],
+        );
+        if (standing.rows[0].n >= trip.standingCapacity) {
+          throw new HttpError(409, 'NO_STANDING_ROOM', 'No standing capacity left for this journey');
+        }
+      }
+
+      const { rows } = await db.query(
+        `INSERT INTO tickets (company_id, trip_id, ticket_no, seat_id, passenger_name, board_stop_id, alight_stop_id,
+                              board_pos, alight_pos, fare_rule_id, fare_cents, source, issued_by, client_ticket_id)
+         VALUES ($1,$2,'TK' || lpad(nextval('ticket_no_seq')::text, 8, '0'),$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+         RETURNING id`,
+        [companyId, tripId, seatId ?? null, passengerName ?? null, boardStopId, alightStopId,
+         q.boardPos, q.alightPos, q.fareRuleId, q.amountCents, source, issuedBy ?? null, clientTicketId],
+      );
+      return { ticket: await getTicket(db, rows[0].id, companyId), created: true };
+    });
+  } catch (err) {
+    if (err.code === PG_EXCLUSION) throw new HttpError(409, 'SEAT_TAKEN', 'Seat is already taken for part of this journey');
+    if (err.code === PG_UNIQUE && err.constraint?.includes('client_ticket_id')) {
+      const again = await findTicketByClientId(companyId, clientTicketId);
+      if (again) return { ticket: again, created: false };
+    }
+    throw err;
+  }
+}
+
+const TICKET_SELECT = `
+  SELECT t.id, t.ticket_no AS "ticketNo", t.trip_id AS "tripId", t.seat_id AS "seatId", s.seat_number AS "seatNumber",
+         t.passenger_name AS "passengerName", t.status, t.source,
+         bs.name AS "boardStop", als.name AS "alightStop", t.fare_cents AS "fareCents",
+         COALESCE((SELECT sum(p.amount_cents) FROM payments p WHERE p.ticket_id = t.id), 0) AS "paidCents",
+         t.created_at AS "createdAt", t.alighted_at AS "alightedAt"
+    FROM tickets t
+    LEFT JOIN seats s ON s.id = t.seat_id
+    JOIN stops bs ON bs.id = t.board_stop_id
+    JOIN stops als ON als.id = t.alight_stop_id`;
+
+function shapeTicket(row) {
+  return { ...row, paid: row.paidCents >= row.fareCents, dueCents: Math.max(row.fareCents - row.paidCents, 0) };
+}
+
+async function getTicket(db, ticketId, companyId) {
+  const { rows } = await db.query(`${TICKET_SELECT} WHERE t.id = $1 AND t.company_id = $2`, [ticketId, companyId]);
+  if (!rows[0]) throw new HttpError(404, 'TICKET_NOT_FOUND', 'Ticket not found');
+  return shapeTicket(rows[0]);
+}
+
+async function findTicketByClientId(companyId, clientTicketId) {
+  const { rows } = await pool.query(`${TICKET_SELECT} WHERE t.company_id = $1 AND t.client_ticket_id = $2`, [companyId, clientTicketId]);
+  return rows[0] ? shapeTicket(rows[0]) : null;
+}
+
+export async function recordPayment({ companyId, ticketId, method, tenderedCents, clientPaymentId, recordedBy }) {
+  try {
+    return await withTransaction(async (db) => {
+      const locked = await db.query(
+        'SELECT id, fare_cents, status FROM tickets WHERE id = $1 AND company_id = $2 FOR UPDATE',
+        [ticketId, companyId],
+      );
+      const t = locked.rows[0];
+      if (!t) throw new HttpError(404, 'TICKET_NOT_FOUND', 'Ticket not found');
+
+      const replay = await db.query('SELECT amount_cents, tendered_cents, change_cents, ticket_id FROM payments WHERE company_id = $1 AND client_payment_id = $2', [companyId, clientPaymentId]);
+      if (replay.rows[0]) {
+        const r = replay.rows[0];
+        if (r.ticket_id !== ticketId) throw new HttpError(409, 'PAYMENT_ID_REUSED', 'Payment id already used for another ticket');
+        return { ticket: await getTicket(db, ticketId, companyId), payment: { amountCents: r.amount_cents, tenderedCents: r.tendered_cents, changeCents: r.change_cents }, created: false };
+      }
+
+      if (t.status === 'cancelled') throw new HttpError(409, 'TICKET_CANCELLED', 'Ticket is cancelled');
+      const paid = await db.query('SELECT COALESCE(sum(amount_cents), 0) AS n FROM payments WHERE ticket_id = $1', [ticketId]);
+      const dueCents = t.fare_cents - paid.rows[0].n;
+      if (dueCents <= 0) throw new HttpError(409, 'ALREADY_PAID', 'Ticket is already paid');
+
+      const amounts = method === 'cash'
+        ? computeChange({ dueCents, tenderedCents })
+        : computeChange({ dueCents, tenderedCents: dueCents });
+
+      await db.query(
+        `INSERT INTO payments (company_id, ticket_id, method, amount_cents, tendered_cents, change_cents, recorded_by, client_payment_id)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+        [companyId, ticketId, method, amounts.amountCents, amounts.tenderedCents, amounts.changeCents, recordedBy ?? null, clientPaymentId],
+      );
+      return { ticket: await getTicket(db, ticketId, companyId), payment: amounts, created: true };
+    });
+  } catch (err) {
+    if (err.code === PG_UNIQUE && err.constraint?.includes('client_payment_id')) {
+      throw new HttpError(409, 'PAYMENT_IN_PROGRESS', 'Payment is already being recorded, retry shortly');
+    }
+    throw err;
+  }
+}
+
+export async function confirmAlight({ companyId, ticketId }) {
+  const { rowCount } = await pool.query(
+    `UPDATE tickets SET status = 'completed', alighted_at = COALESCE(alighted_at, now())
+      WHERE id = $1 AND company_id = $2 AND status IN ('issued','completed')`,
+    [ticketId, companyId],
+  );
+  if (!rowCount) throw new HttpError(404, 'TICKET_NOT_FOUND', 'Ticket not found or cancelled');
+  return getTicket(pool, ticketId, companyId);
+}
+
+export async function cancelTicket({ companyId, ticketId }) {
+  return withTransaction(async (db) => {
+    const locked = await db.query('SELECT id FROM tickets WHERE id = $1 AND company_id = $2 FOR UPDATE', [ticketId, companyId]);
+    if (!locked.rows[0]) throw new HttpError(404, 'TICKET_NOT_FOUND', 'Ticket not found');
+    const paid = await db.query('SELECT count(*) AS n FROM payments WHERE ticket_id = $1', [ticketId]);
+    if (paid.rows[0].n > 0) throw new HttpError(409, 'HAS_PAYMENTS', 'Ticket has payments and cannot be cancelled');
+    await db.query(`UPDATE tickets SET status = 'cancelled' WHERE id = $1`, [ticketId]);
+    return getTicket(db, ticketId, companyId);
+  });
+}
+
+export async function tripDashboard({ companyId, tripId }) {
+  const trip = await getTrip(pool, tripId, companyId);
+  const [seats, tickets, route] = await Promise.all([
+    pool.query('SELECT id, seat_number AS "seatNumber", blocked FROM seats WHERE bus_id = $1 ORDER BY seat_number', [trip.busId]),
+    pool.query(`${TICKET_SELECT} WHERE t.trip_id = $1 AND t.status <> 'cancelled' ORDER BY t.board_pos, t.id`, [tripId]),
+    loadRouteData(pool, trip.routeId),
+  ]);
+  const list = tickets.rows.map(shapeTicket);
+  const onBoard = list.filter((t) => t.status === 'issued');
+  const bySeat = new Map();
+  for (const t of onBoard) if (t.seatId != null) (bySeat.get(t.seatId) ?? bySeat.set(t.seatId, []).get(t.seatId)).push(t);
+
+  const payments = await pool.query(
+    `SELECT p.method, sum(p.amount_cents) AS cents FROM payments p JOIN tickets t ON t.id = p.ticket_id
+      WHERE t.trip_id = $1 GROUP BY p.method`,
+    [tripId],
+  );
+  const collectedByMethod = Object.fromEntries(payments.rows.map((r) => [r.method, Number(r.cents)]));
+
+  return {
+    trip: { id: trip.id, registration: trip.registration, direction: trip.direction, status: trip.status },
+    stops: orderedStops(route.stops, trip.direction).map(({ stopId, name }) => ({ stopId, name })),
+    totals: {
+      totalSeats: trip.seatCount,
+      occupiedSeats: bySeat.size,
+      availableSeats: seats.rows.filter((s) => !s.blocked).length - bySeat.size,
+      passengers: list.length,
+      paidPassengers: list.filter((t) => t.paid).length,
+      outstandingPassengers: list.filter((t) => !t.paid).length,
+      expectedCents: list.reduce((n, t) => n + t.fareCents, 0),
+      collectedCents: list.reduce((n, t) => n + Math.min(t.paidCents, t.fareCents), 0),
+      collectedByMethod,
+    },
+    seats: seats.rows.map((s) => ({ ...s, tickets: bySeat.get(s.id) ?? [] })),
+    standing: onBoard.filter((t) => t.seatId == null),
+    tickets: list,
+  };
+}
+
+export async function completeTrip({ companyId, tripId }) {
+  const trip = await getTrip(pool, tripId, companyId);
+  if (trip.status !== 'active') throw new HttpError(409, 'TRIP_NOT_ACTIVE', 'Trip is not active');
+  await pool.query(`UPDATE tickets SET status = 'completed', alighted_at = COALESCE(alighted_at, now()) WHERE trip_id = $1 AND status = 'issued'`, [tripId]);
+  await pool.query(`UPDATE trips SET status = 'completed', arrived_at = now() WHERE id = $1`, [tripId]);
+  return tripDashboard({ companyId, tripId });
+}
+
+// Passenger QR flow: the seat token identifies bus + seat; the trip is whatever is active on that bus.
+export async function resolveSeatToken(qrToken) {
+  const { rows } = await pool.query(
+    `SELECT s.id AS "seatId", s.seat_number AS "seatNumber", s.blocked, b.id AS "busId", b.registration,
+            t.id AS "tripId", t.company_id AS "companyId", t.route_id AS "routeId", t.direction
+       FROM seats s JOIN buses b ON b.id = s.bus_id
+       JOIN trips t ON t.bus_id = b.id AND t.status = 'active'
+      WHERE s.qr_token = $1`,
+    [qrToken],
+  );
+  if (!rows[0]) throw new HttpError(404, 'SEAT_NOT_ACTIVE', 'This seat has no active trip');
+  return rows[0];
+}
+
+export async function seatTokenInfo(qrToken) {
+  const ctx = await resolveSeatToken(qrToken);
+  const { stops } = await loadRouteData(pool, ctx.routeId);
+  return {
+    bus: { registration: ctx.registration },
+    seat: { number: ctx.seatNumber, blocked: ctx.blocked },
+    tripId: ctx.tripId,
+    stops: orderedStops(stops, ctx.direction).map(({ stopId, name }) => ({ stopId, name })),
+  };
+}
+
+export async function seatTokenQuote(qrToken, boardStopId, alightStopId) {
+  const ctx = await resolveSeatToken(qrToken);
+  const { stops, fareRules } = await loadRouteData(pool, ctx.routeId);
+  const q = quoteFare({ stops, direction: ctx.direction, fareRules, boardStopId, alightStopId, at: new Date() });
+  return { amountCents: q.amountCents, distanceM: q.distanceM };
+}
