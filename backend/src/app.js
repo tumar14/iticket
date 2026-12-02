@@ -2,6 +2,7 @@ import express from 'express';
 import { login, logout, requireAuth } from './auth.js';
 import { errorHandler, HttpError } from './errors.js';
 import { rateLimit } from './ratelimit.js';
+import * as admin from './admin.js';
 import * as svc from './service.js';
 import * as v from './validate.js';
 
@@ -83,6 +84,87 @@ export function createApp({ loginLimit = 10, publicLimit = 60 } = {}) {
   app.post('/tickets/:id/cancel', requireAuth(...STAFF), async (req, res) => {
     res.json(await svc.cancelTicket({ companyId: req.user.companyId, ticketId: v.id(req.params.id, 'id') }));
   });
+
+  const adm = express.Router();
+  adm.use(requireAuth('owner', 'admin'));
+
+  adm.get('/buses', async (req, res) => res.json(await admin.listBuses(req.user.companyId)));
+  adm.post('/buses', async (req, res) => {
+    const b = v.body(req);
+    res.status(201).json(await admin.createBus(req.user.companyId, {
+      registration: v.text(b.registration, 'registration', { required: true, max: 20 }),
+      seatCount: v.int(b.seatCount, 'seatCount', { min: 1, max: 100 }),
+      standingCapacity: v.int(b.standingCapacity ?? 0, 'standingCapacity', { min: 0, max: 100 }),
+    }));
+  });
+  adm.get('/buses/:id/seats', async (req, res) => res.json(await admin.listSeats(req.user.companyId, v.id(req.params.id, 'id'))));
+  adm.put('/buses/:id/seats/:number/blocked', async (req, res) => {
+    const b = v.body(req);
+    if (typeof b.blocked !== 'boolean') throw new HttpError(400, 'BAD_INPUT', 'blocked: must be true or false');
+    await admin.setSeatBlocked(req.user.companyId, v.id(req.params.id, 'id'), v.id(req.params.number, 'number'), b.blocked);
+    res.status(204).end();
+  });
+
+  adm.get('/stops', async (req, res) => res.json(await admin.listStops(req.user.companyId)));
+  adm.post('/stops', async (req, res) => {
+    const b = v.body(req);
+    res.status(201).json(await admin.createStop(req.user.companyId, {
+      name: v.text(b.name, 'name', { required: true, max: 100 }),
+      latitude: v.optionalNumber(b.latitude, 'latitude', { min: -90, max: 90 }),
+      longitude: v.optionalNumber(b.longitude, 'longitude', { min: -180, max: 180 }),
+    }));
+  });
+
+  adm.get('/routes', async (req, res) => res.json(await admin.listRoutes(req.user.companyId)));
+  adm.post('/routes', async (req, res) => {
+    const b = v.body(req);
+    if (!Array.isArray(b.stops) || b.stops.length < 2 || b.stops.length > 100) {
+      throw new HttpError(400, 'BAD_INPUT', 'stops: provide 2 to 100 stops in outbound order');
+    }
+    const stops = b.stops.map((s, i) => ({
+      stopId: v.id(s?.stopId, `stops[${i}].stopId`),
+      distanceFromStartM: v.int(s?.distanceFromStartM ?? 0, `stops[${i}].distanceFromStartM`, { min: 0, max: 5_000_000 }),
+    }));
+    if (stops.some((s, i) => i > 0 && s.distanceFromStartM < stops[i - 1].distanceFromStartM)) {
+      throw new HttpError(400, 'BAD_INPUT', 'stops: distanceFromStartM must not decrease along the route');
+    }
+    res.status(201).json(await admin.createRoute(req.user.companyId, { name: v.text(b.name, 'name', { required: true, max: 100 }), stops }));
+  });
+  adm.get('/routes/:id/fares', async (req, res) => res.json(await admin.listFares(req.user.companyId, v.id(req.params.id, 'id'))));
+  adm.post('/routes/:id/fares', async (req, res) => {
+    const b = v.body(req);
+    const stopAId = v.id(b.stopAId, 'stopAId');
+    const stopBId = v.id(b.stopBId, 'stopBId');
+    if (stopAId === stopBId) throw new HttpError(400, 'BAD_INPUT', 'stopAId and stopBId must differ');
+    res.status(201).json(await admin.setFare(req.user.companyId, v.id(req.params.id, 'id'), {
+      stopAId, stopBId,
+      amountCents: v.cents(b.amountCents, 'amountCents'),
+      effectiveFrom: v.optionalDate(b.effectiveFrom, 'effectiveFrom'),
+    }));
+  });
+
+  adm.get('/staff', async (req, res) => res.json(await admin.listStaff(req.user.companyId)));
+  adm.post('/staff', async (req, res) => {
+    const b = v.body(req);
+    const role = v.oneOf(b.role, 'role', ['conductor', 'driver']);
+    const email = v.optionalEmail(b.email, 'email');
+    const phone = v.text(b.phone, 'phone', { max: 30 });
+    if (role === 'conductor' && (!email && !phone || b.password == null)) {
+      throw new HttpError(400, 'BAD_INPUT', 'conductor needs a password and an email or phone to sign in');
+    }
+    res.status(201).json(await admin.createStaff(req.user.companyId, {
+      role, email, phone,
+      fullName: v.text(b.fullName, 'fullName', { required: true, max: 100 }),
+      password: b.password == null ? null : v.password(b.password, 'password'),
+    }));
+  });
+  adm.put('/staff/:id/active', async (req, res) => {
+    const b = v.body(req);
+    if (typeof b.active !== 'boolean') throw new HttpError(400, 'BAD_INPUT', 'active: must be true or false');
+    await admin.setStaffActive(req.user.companyId, v.id(req.params.id, 'id'), b.active);
+    res.status(204).end();
+  });
+  app.use('/admin', adm);
 
   const pub = express.Router();
   pub.use(rateLimit(publicLimit, 60_000));
