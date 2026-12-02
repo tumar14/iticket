@@ -1,0 +1,25 @@
+name: iticket_conductor
+description: "iTicket conductor app: offline-capable ticketing, cash collection and trip tracking."
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.12.2
+
+dependencies:
+  flutter:
+    sdk: flutter
+  http: 1.6.0
+  shared_preferences: 2.5.6
+  flutter_secure_storage: 11.2.0
+  geolocator: 14.1.2
+  uuid: 4.6.0
+  connectivity_plus: 7.3.1
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: 6.0.0
+
+flutter:
+  uses-material-design: true
