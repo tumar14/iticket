@@ -36,6 +36,7 @@ export async function login(identifier, password) {
   const ok = await verifyPassword(password, user?.password_hash ?? DUMMY_HASH);
   if (!user || !ok) throw new HttpError(401, 'BAD_CREDENTIALS', 'Wrong login or password');
 
+  await pool.query('DELETE FROM sessions WHERE expires_at < now()');
   const token = randomBytes(32).toString('base64url');
   await pool.query(
     `INSERT INTO sessions (token_hash, user_id, expires_at)

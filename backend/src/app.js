@@ -131,6 +131,12 @@ export function createApp({ loginLimit = 10, publicLimit = 60 } = {}) {
     res.status(result.created ? 201 : 200).json(result);
   });
 
+  app.get('/tickets/verify/:no', requireAuth(...STAFF), async (req, res) => {
+    const no = String(req.params.no).toUpperCase();
+    if (!/^TK\d{8}$/.test(no)) throw new HttpError(400, 'BAD_INPUT', 'no: ticket numbers look like TK00000123');
+    res.json(await svc.verifyTicket({ companyId: req.user.companyId, ticketNo: no }));
+  });
+
   app.post('/tickets/:id/alight', requireAuth(...STAFF), async (req, res) => {
     res.json(await svc.confirmAlight({ companyId: req.user.companyId, ticketId: v.id(req.params.id, 'id') }));
   });

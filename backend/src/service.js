@@ -177,6 +177,22 @@ export async function recordPayment({ companyId, ticketId, method, tenderedCents
   }
 }
 
+// Staff check a passenger's ticket number: is it real, for this company, on a running trip, and paid?
+export async function verifyTicket({ companyId, ticketNo }) {
+  const { rows } = await pool.query(`${TICKET_SELECT} WHERE t.company_id = $1 AND t.ticket_no = $2`, [companyId, ticketNo]);
+  if (!rows[0]) throw new HttpError(404, 'TICKET_NOT_FOUND', 'No such ticket');
+  const ticket = shapeTicket(rows[0]);
+  const trip = await pool.query(
+    `SELECT t.status, b.registration FROM trips t JOIN buses b ON b.id = t.bus_id WHERE t.id = $1`,
+    [ticket.tripId],
+  );
+  const reason = ticket.status === 'cancelled' ? 'CANCELLED'
+    : trip.rows[0].status !== 'active' ? 'TRIP_ENDED'
+    : ticket.status === 'completed' ? 'ALREADY_ALIGHTED'
+    : null;
+  return { ticket, registration: trip.rows[0].registration, tripStatus: trip.rows[0].status, valid: reason === null, reason, paid: ticket.paid };
+}
+
 export async function confirmAlight({ companyId, ticketId }) {
   const { rowCount } = await pool.query(
     `UPDATE tickets SET status = 'completed', alighted_at = COALESCE(alighted_at, now())
