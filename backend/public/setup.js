@@ -1,10 +1,22 @@
-// Owner setup screens: buses and seat QR codes, stops, routes, fares and staff. Loaded before owner.js.
+// Owner setup screens. One section at a time (Buses, Staff, Stops, Routes, Fares), each loading only its own data.
+// Loaded before owner.js, after seateditor.js.
 window.Setup = (function () {
   let ctx;
   let root;
+  let nav;
+  let body;
+  let section = 'buses';
+  let busView = { name: 'list' };
   let routeForFares = null;
+  let generation = 0;
 
-  const field = (label, input) => ctx.h('div', {}, ctx.h('label', {}, label), input);
+  const SECTIONS = [['buses', 'Buses'], ['staff', 'Staff'], ['stops', 'Stops'], ['routes', 'Routes'], ['fares', 'Fares']];
+
+  let fieldCount = 0;
+  const field = (label, input) => {
+    input.id = `setup-field-${++fieldCount}`;
+    return ctx.h('div', {}, ctx.h('label', { htmlFor: input.id }, label), input);
+  };
   const input = (props) => ctx.h('input', props);
   const button = (text, onclick, cls = '') => ctx.h('button', { type: 'button', textContent: text, onclick, className: cls });
   const select = (items, value) => {
@@ -17,6 +29,7 @@ window.Setup = (function () {
     ctx.h('thead', {}, ctx.h('tr', {}, heads.map((x) => ctx.h('th', {}, x)))),
     ctx.h('tbody', {}, rows.length ? rows.map((r) => ctx.h('tr', {}, r.map((c) => ctx.h('td', {}, c)))) : [ctx.h('tr', {}, ctx.h('td', { colSpan: heads.length, className: 'muted' }, 'Nothing added yet'))])));
   const card = (title, ...kids) => ctx.h('div', { className: 'card' }, ctx.h('h2', {}, title), ...kids);
+  const head = (title, ...actions) => ctx.h('div', { className: 'page-head' }, ctx.h('h2', {}, title), ctx.h('div', { className: 'inline-actions' }, ...actions));
 
   async function run(fn, okText) {
     try {
@@ -38,63 +51,258 @@ window.Setup = (function () {
     return Math.round(n * 1000);
   };
   const optNum = (text) => (text === '' ? undefined : Number(text));
+  const optText = (text) => (text.trim() === '' ? null : text.trim());
+  const optYear = (text) => {
+    if (text.trim() === '') return null;
+    const n = Number(text);
+    if (!Number.isInteger(n) || n < 1950 || n > new Date().getFullYear() + 1) throw new Error(`Year of manufacture must be between 1950 and ${new Date().getFullYear() + 1}`);
+    return n;
+  };
 
-  // ---------- buses and QR codes ----------
+  // ---------- navigation ----------
 
-  function busRow(b, staff) {
-    const pick = (role, current) => {
-      const el = select([['', '(none)'], ...staff.filter((u) => u.role === role && u.active).map((u) => [u.id, u.fullName])]);
-      el.value = current == null ? '' : String(current);
-      return el;
-    };
-    const driver = pick('driver', b.driverId);
-    const conductor = pick('conductor', b.conductorId);
-    const save = button('Save crew', () => run(async () => {
-      await ctx.api('PUT', `/admin/buses/${b.id}/crew`, { driverId: driver.value ? Number(driver.value) : null, conductorId: conductor.value ? Number(conductor.value) : null });
-      await load();
-    }, `Crew saved for ${b.registration}`), 'secondary');
-    const toggle = button(b.active ? 'Deactivate' : 'Reactivate', () => run(async () => {
-      await ctx.api('PUT', `/admin/buses/${b.id}/active`, { active: !b.active });
-      await load();
-    }), 'secondary');
-    return [
-      ctx.h('span', {}, b.registration, b.active ? '' : ctx.h('span', { className: 'pill warn', textContent: 'Deactivated' })),
-      `${b.seatCount} + ${b.standingCapacity}`, driver, conductor,
-      ctx.h('div', { className: 'inline-actions' }, save, button('Seat layout', () => run(() => showLayout(b.id)), 'secondary'), button('Seat QR codes', () => run(() => showQr(b.id)), 'secondary'), toggle),
-    ];
+  function drawNav() {
+    nav.replaceChildren(...SECTIONS.map(([id, label]) => {
+      const b = ctx.h('button', { type: 'button', className: `subtab${id === section ? ' active' : ''}`, textContent: label, onclick: () => { if (id === 'buses') busView = { name: 'list' }; go(id); } });
+      b.setAttribute('aria-current', id === section ? 'page' : 'false');
+      return b;
+    }));
   }
+
+  // Each section fetches only what it shows. A slower, older request never overwrites a newer one.
+  async function go(name) {
+    section = name;
+    const mine = ++generation;
+    drawNav();
+    document.getElementById('qrSheet')?.remove();
+    try {
+      const view = await PAGES[name]();
+      if (mine === generation) body.replaceChildren(...view);
+    } catch (err) {
+      if (mine === generation) ctx.say(err.message, 'err');
+    }
+  }
+  const refresh = () => go(section);
+
+  // ---------- photo ----------
+
+  async function shrinkPhoto(file) {
+    if (!file.type.startsWith('image/')) throw new Error('Choose a photo (JPEG, PNG or WebP).');
+    if (file.size > 20 * 1024 * 1024) throw new Error('That file is too large. Choose a photo under 20 MB.');
+    let bitmap;
+    try { bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' }); } catch { throw new Error('That image could not be read. Choose a JPEG, PNG or WebP photo.'); }
+    // Re-drawing the picture also drops any location data stored inside the original file.
+    const scale = Math.min(1, 1280 / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    const g = canvas.getContext('2d');
+    g.fillStyle = '#fff';
+    g.fillRect(0, 0, canvas.width, canvas.height);
+    g.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.82));
+    if (!blob || blob.size > 1_900_000) throw new Error('That photo is too large even after shrinking. Choose a smaller one.');
+    return blob;
+  }
+
+  const dataUrl = (blob) => new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(r.result);
+    r.onerror = () => reject(new Error('That image could not be read.'));
+    r.readAsDataURL(blob);
+  });
+
+  // onPick(blob) is called with the shrunk photo; onRemove() when the owner removes it. Both may be async.
+  function photoPicker({ url, onPick, onRemove }) {
+    const holder = ctx.h('div', {});
+    const file = input({ type: 'file', accept: 'image/*', className: 'hidden' });
+    const show = (src) => holder.replaceChildren(src ? ctx.h('img', { className: 'thumb', src, alt: 'Photo of the bus' }) : ctx.h('div', { className: 'thumb', textContent: 'No photo yet' }));
+    show(url);
+    const remove = button('Remove photo', () => run(async () => { await onRemove(); show(null); remove.classList.add('hidden'); }, 'Photo removed'), 'secondary');
+    remove.classList.toggle('hidden', !url);
+    const choose = button(url ? 'Change photo' : 'Choose photo', () => file.click(), 'secondary');
+    file.onchange = () => run(async () => {
+      const picked = file.files[0];
+      file.value = '';
+      if (!picked) return;
+      const blob = await shrinkPhoto(picked);
+      await onPick(blob);
+      show(await dataUrl(blob));
+      remove.classList.remove('hidden');
+      choose.textContent = 'Change photo';
+    });
+    return ctx.h('div', { className: 'photo-box' }, holder, ctx.h('div', { className: 'inline-actions' }, choose, remove, file));
+  }
+
+  // ---------- buses ----------
 
   const LAYOUT_CHOICES = [
     ['2+2', '2+2: two seats either side of the aisle'], ['2+1', '2+1: two seats one side, one on the other'], ['1+2', '1+2: one seat one side, two on the other'],
     ['3+2', '3+2: three seats one side, two on the other'], ['2+3', '2+3: two seats one side, three on the other'], ['3+3', '3+3: three seats either side'], ['1+1', '1+1: one seat either side'],
   ];
 
-  function busesCard(buses, staff) {
-    const reg = input({ maxLength: 20, required: true });
-    const seats = input({ type: 'number', min: 1, max: 100, value: '15' });
-    const standing = input({ type: 'number', min: 0, max: 100, value: '0' });
-    const layout = select(LAYOUT_CHOICES, '2+2');
-    const form = ctx.h('form', {},
-      field('Registration', reg), field('Seats', seats), field('Seat layout', layout), field('Standing places allowed', standing),
-      ctx.h('button', { type: 'submit', textContent: 'Add bus' }));
-    form.onsubmit = (e) => {
-      e.preventDefault();
-      run(async () => {
-        const bus = await ctx.api('POST', '/admin/buses', { registration: reg.value.trim(), seatCount: Number(seats.value), standingCapacity: Number(standing.value), layout: layout.value });
-        await load();
-        await showQr(bus.id);
-      }, 'Bus added. Print its seat QR codes below.');
+  const busTitle = (b) => [b.make, b.model].filter(Boolean).join(' ') + (b.yearOfManufacture ? ` (${b.yearOfManufacture})` : '');
+
+  function busCard(b) {
+    const crew = [b.driverName && `Driver: ${b.driverName}`, b.conductorName && `Conductor: ${b.conductorName}`].filter(Boolean).join(' | ');
+    const thumb = b.photoUrl ? ctx.h('img', { className: 'thumb', src: b.photoUrl, alt: '', loading: 'lazy' }) : ctx.h('div', { className: 'thumb', textContent: 'No photo' });
+    const c = ctx.h('button', { type: 'button', className: `bus-card${b.active ? '' : ' off'}`, onclick: () => { busView = { name: 'bus', id: b.id }; go('buses'); } },
+      thumb,
+      ctx.h('div', { className: 'meta' },
+        ctx.h('strong', {}, b.registration, b.active ? '' : ctx.h('span', { className: 'pill warn', textContent: 'Deactivated' })),
+        ctx.h('span', { className: 'muted' }, busTitle(b) || 'Make and model not filled in'),
+        ctx.h('span', {}, `${b.seatCount} seats${b.standingCapacity ? ` + ${b.standingCapacity} standing` : ''}`),
+        ctx.h('span', { className: crew ? '' : 'muted' }, crew || 'No driver or conductor assigned')));
+    c.setAttribute('aria-label', `Open ${b.registration}`);
+    return c;
+  }
+
+  async function busesList() {
+    const buses = await ctx.api('GET', '/admin/buses');
+    return [
+      head(`Buses (${buses.length})`, button('Add a bus', () => { busView = { name: 'new' }; go('buses'); })),
+      buses.length ? ctx.h('div', { className: 'bus-list' }, buses.map(busCard)) : card('No buses yet', ctx.h('p', { className: 'muted' }, 'Add your first bus to start selling tickets. You will fill in its details, choose its crew and draw its seats.')),
+    ];
+  }
+
+  const crewSelects = (staff, bus) => {
+    const pick = (role, current) => {
+      const el = select([['', '(nobody)'], ...staff.filter((u) => u.role === role && (u.active || u.id === current)).map((u) => [u.id, u.fullName])]);
+      el.value = current == null ? '' : String(current);
+      return el;
     };
-    return card('Buses',
-      ctx.h('p', { className: 'muted' }, 'A bus with an assigned conductor can only be started by that conductor (owners can always start it). The assigned driver is filled in when a trip starts.'),
-      table(['Registration', 'Seats + standing', 'Driver', 'Conductor', ''], buses.map((b) => busRow(b, staff))),
-      ctx.h('h3', {}, 'Add a bus'), form);
+    return { driver: pick('driver', bus?.driverId), conductor: pick('conductor', bus?.conductorId) };
+  };
+  const idOrNull = (el) => (el.value ? Number(el.value) : null);
+
+  const detailFields = (b = {}) => {
+    const f = {
+      registration: input({ maxLength: 20, required: true, value: b.registration ?? '' }),
+      make: input({ maxLength: 50, value: b.make ?? '', placeholder: 'for example Toyota' }),
+      model: input({ maxLength: 50, value: b.model ?? '', placeholder: 'for example Quantum' }),
+      year: input({ type: 'number', min: 1950, max: new Date().getFullYear() + 1, value: b.yearOfManufacture ?? '' }),
+      standing: input({ type: 'number', min: 0, max: 100, value: b.standingCapacity ?? 0 }),
+    };
+    f.nodes = [
+      field('Registration number', f.registration),
+      ctx.h('div', { className: 'row' }, field('Brand', f.make), field('Model', f.model)),
+      ctx.h('div', { className: 'row' }, field('Year of manufacture', f.year), field('Standing places allowed', f.standing)),
+    ];
+    f.values = () => ({
+      registration: f.registration.value.trim(), make: optText(f.make.value), model: optText(f.model.value),
+      yearOfManufacture: optYear(f.year.value), standingCapacity: Number(f.standing.value || 0),
+    });
+    return f;
+  };
+
+  async function busNew() {
+    const staff = await ctx.api('GET', '/admin/staff');
+    const f = detailFields();
+    const crew = crewSelects(staff);
+    let photo = null;
+    const editor = SeatEditor.create({ h: ctx.h });
+    const count = input({ type: 'number', min: 1, max: 100, value: '15' });
+    const layout = select(LAYOUT_CHOICES, '2+2');
+    const draw = () => run(async () => {
+      const n = Number(count.value);
+      if (!Number.isInteger(n) || n < 1 || n > 100) throw new Error('Number of seats must be a whole number from 1 to 100');
+      const p = await ctx.api('GET', `/admin/seat-pattern?layout=${encodeURIComponent(layout.value)}&count=${n}`);
+      editor.load(p.columns, p.seats, true);
+    });
+    const save = button('Add bus', () => run(async () => {
+      const seats = editor.getSeats();
+      if (!f.registration.value.trim()) throw new Error('Enter the bus registration number');
+      if (!seats.length) throw new Error('Draw at least one seat');
+      const bus = await ctx.api('POST', '/admin/buses', { ...f.values(), driverId: idOrNull(crew.driver), conductorId: idOrNull(crew.conductor), seats });
+      let note = 'Bus added. Print its seat QR codes from the Seat plan section below.';
+      if (photo) {
+        try { await ctx.upload('PUT', `/admin/buses/${bus.id}/photo`, photo); } catch (err) { note = `Bus added, but the photo was not saved (${err.message}). You can add it again below.`; }
+      }
+      busView = { name: 'bus', id: bus.id };
+      await go('buses');
+      ctx.say(note, 'ok');
+    }));
+    const preview = photoPicker({ url: null, onPick: (blob) => { photo = blob; }, onRemove: () => { photo = null; } });
+    const toList = () => button('Back to buses', () => { busView = { name: 'list' }; go('buses'); }, 'secondary');
+    draw();
+    return [
+      head('Add a bus', toList()),
+      ctx.h('div', { className: 'two-col' },
+        card('Details', ...f.nodes),
+        card('Driver and conductor', ctx.h('p', { className: 'muted' }, 'Optional. A bus with an assigned conductor can only be started by that conductor (owners can always start it). Add people under Staff first.'),
+          field('Driver', crew.driver), field('Conductor', crew.conductor))),
+      card('Photo of the bus', ctx.h('p', { className: 'muted' }, 'Optional. Shown to you and to passengers who scan the door code. It is shrunk on this device before it is sent.'), preview),
+      card('Seats',
+        ctx.h('p', { className: 'muted' }, 'Choose how many seats and a starting layout, then adjust: remove a seat from any row, or add rows.'),
+        ctx.h('div', { className: 'row' }, field('Number of seats', count), field('Starting layout', layout)),
+        button('Draw seats', draw, 'secondary'),
+        editor.el),
+      ctx.h('div', { className: 'inline-actions' }, save, toList()),
+    ];
+  }
+
+  async function busPage(id) {
+    const [buses, seatData, staff] = await Promise.all([ctx.api('GET', '/admin/buses'), ctx.api('GET', `/admin/buses/${id}/seats`), ctx.api('GET', '/admin/staff')]);
+    const bus = buses.find((b) => b.id === id);
+    if (!bus) { busView = { name: 'list' }; return busesList(); }
+    const back = button('Back to buses', () => { busView = { name: 'list' }; go('buses'); }, 'secondary');
+
+    const f = detailFields(bus);
+    const details = ctx.h('form', {}, ...f.nodes, ctx.h('button', { type: 'submit', textContent: 'Save details' }));
+    details.onsubmit = (e) => { e.preventDefault(); run(async () => { await ctx.api('PUT', `/admin/buses/${id}`, f.values()); await refresh(); ctx.say('Details saved', 'ok'); }); };
+
+    const crew = crewSelects(staff, bus);
+    const crewCard = card('Driver and conductor',
+      ctx.h('p', { className: 'muted' }, 'A bus with an assigned conductor can only be started by that conductor (owners can always start it).'),
+      field('Driver', crew.driver), field('Conductor', crew.conductor),
+      ctx.h('div', { className: 'inline-actions' },
+        button('Save crew', () => run(async () => { await ctx.api('PUT', `/admin/buses/${id}/crew`, { driverId: idOrNull(crew.driver), conductorId: idOrNull(crew.conductor) }); await refresh(); ctx.say(`Crew saved for ${bus.registration}`, 'ok'); })),
+        button('Manage staff', () => go('staff'), 'secondary')));
+
+    const photoCard = card('Photo of the bus', photoPicker({
+      url: bus.photoUrl,
+      onPick: (blob) => ctx.upload('PUT', `/admin/buses/${id}/photo`, blob),
+      onRemove: () => ctx.api('DELETE', `/admin/buses/${id}/photo`),
+    }));
+
+    // Seat plan
+    const unsaved = ctx.h('span', { className: 'pill warn hidden', textContent: 'Unsaved changes' });
+    const editor = SeatEditor.create({ h: ctx.h, onChange: ({ dirty }) => unsaved.classList.toggle('hidden', !dirty) });
+    editor.load(seatData.layoutColumns, seatData.seats.filter((s) => s.row != null && s.col != null).map((s) => ({ row: s.row, col: s.col, seatNumber: s.seatNumber, hasHistory: s.hasHistory, blocked: s.blocked })), false);
+    const renumber = input({ type: 'checkbox' });
+    renumber.onchange = () => editor.setRenumber(renumber.checked);
+    const renumberRow = ctx.h('label', { className: 'check' }, renumber, 'Renumber all seats in order, front to back (you will need to reprint the stickers)');
+    renumberRow.classList.toggle('hidden', editor.hasHistory());
+    const pattern = select(LAYOUT_CHOICES, seatData.layout === 'custom' ? '2+2' : seatData.layout);
+    const savePlan = button('Save seat plan', () => run(async () => {
+      const seats = editor.getSeats();
+      if (!seats.length) throw new Error('A bus needs at least one seat');
+      await ctx.api('PUT', `/admin/buses/${id}/layout`, { seats, renumber: renumber.checked && !editor.hasHistory() });
+      await refresh();
+      ctx.say(`Seat plan saved (${seats.length} seats). Print QR codes for any new seats.`, 'ok');
+    }));
+    const planCard = card('Seat plan', ctx.h('div', { className: 'inline-actions' }, ctx.h('span', { className: 'muted' }, `${bus.layout === 'custom' ? 'Custom layout' : `Layout ${bus.layout}`}`), unsaved),
+      editor.el, renumberRow,
+      ctx.h('div', { className: 'inline-actions' }, savePlan, button('Seat QR codes', () => run(() => showQr(id)), 'secondary')),
+      ctx.h('details', {}, ctx.h('summary', {}, 'Rearrange using a standard pattern'),
+        ctx.h('p', { className: 'muted' }, 'Moves the existing seats into the pattern. Seat numbers, tickets and QR codes stay the same, and any hand edits to the plan are replaced.'),
+        field('Pattern', pattern),
+        button('Apply pattern', () => run(async () => { await ctx.api('PUT', `/admin/buses/${id}/layout`, { layout: pattern.value }); await refresh(); ctx.say('Pattern applied', 'ok'); }), 'secondary')));
+
+    const status = card('Status', ctx.h('p', { className: 'muted' }, bus.active ? 'The bus is in service. Deactivate it when it leaves the fleet; its history is kept.' : 'The bus is deactivated and cannot start trips.'),
+      button(bus.active ? 'Deactivate bus' : 'Reactivate bus', () => run(async () => { await ctx.api('PUT', `/admin/buses/${id}/active`, { active: !bus.active }); await refresh(); }), 'secondary'));
+
+    return [
+      head(`${bus.registration}${bus.active ? '' : ' (deactivated)'}`, back),
+      ctx.h('p', { className: 'muted' }, `${busTitle(bus) || 'Make and model not filled in'} | ${bus.seatCount} seats`),
+      ctx.h('div', { className: 'two-col' }, card('Details', details), crewCard),
+      photoCard, planCard, status,
+    ];
   }
 
   async function showQr(busId) {
     const data = await ctx.api('GET', `/admin/buses/${busId}/qr`);
-    const old = document.getElementById('qrSheet');
-    if (old) old.remove();
+    document.getElementById('qrSheet')?.remove();
     const sheet = ctx.h('div', { id: 'qrSheet', className: 'card' },
       ctx.h('div', { className: 'no-print' },
         ctx.h('h2', {}, `Seat QR codes: ${data.registration}`),
@@ -102,7 +310,7 @@ window.Setup = (function () {
         button('Print', () => window.print())),
       ctx.h('div', { className: 'qr-grid' }, [doorCell(data), ...data.seats.map((s) => {
         const cell = ctx.h('div', { className: 'qr-cell' }, ctx.h('div', { className: 'seat-no' }, `Seat ${s.seatNumber}`));
-        cell.append(document.importNode(new DOMParser().parseFromString(s.svg, 'image/svg+xml').documentElement, true));
+        cell.append(svgNode(s.svg));
         cell.append(ctx.h('div', {}, data.registration));
         if (s.blocked) cell.append(ctx.h('div', { className: 'pill warn' }, 'Out of use'));
         cell.append(ctx.h('div', { className: 'no-print' }, button(s.blocked ? 'Put back in use' : 'Mark out of use', () => run(async () => {
@@ -124,37 +332,103 @@ window.Setup = (function () {
     return cell;
   }
 
-  async function showLayout(busId) {
-    const data = await ctx.api('GET', `/admin/buses/${busId}/seats`);
-    const old = document.getElementById('layoutSheet');
-    if (old) old.remove();
-    const cols = Math.max(...data.seats.map((s) => s.col ?? 0), 1);
-    const pick = select(LAYOUT_CHOICES, data.layout);
-    const grid = ctx.h('div', { className: 'seatmap' });
-    grid.style.gridTemplateColumns = `repeat(${cols}, 1fr)`;
-    for (const s of data.seats) {
-      const cell = ctx.h('button', { type: 'button', disabled: true, className: `seat ${s.blocked ? 'blocked' : 'free'}`, textContent: String(s.seatNumber) });
-      cell.style.gridRow = String(s.row ?? 1);
-      cell.style.gridColumn = String(s.col ?? 1);
-      grid.append(cell);
+  // ---------- staff ----------
+
+  let staffOpen = null;
+  let addStaffOpen = false;
+
+  async function staffPage() {
+    const [staff, buses] = await Promise.all([ctx.api('GET', '/admin/staff'), ctx.api('GET', '/admin/buses')]);
+    const activeBuses = buses.filter((b) => b.active);
+
+    const roleLabel = { conductor: 'Conductor', driver: 'Driver', owner: 'Owner', admin: 'Admin' };
+    const busChoices = (u) => [['', '(no bus)'], ...activeBuses.map((b) => {
+      const holder = u.role === 'driver' ? b.driverName : b.conductorName;
+      const other = holder && b.id !== u.busId ? ` (replaces ${holder})` : '';
+      return [b.id, `${b.registration}${other}`];
+    })];
+
+    const form = (u) => {
+      const name = input({ maxLength: 100, required: true, value: u.fullName });
+      const email = input({ type: 'email', maxLength: 200, value: u.email ?? '' });
+      const phone = input({ maxLength: 30, value: u.phone ?? '' });
+      const f = ctx.h('form', { className: 'staff-edit' }, field('Full name', name), ctx.h('div', { className: 'row' }, field('Email', email), field('Phone', phone)),
+        ctx.h('div', { className: 'inline-actions' }, ctx.h('button', { type: 'submit', textContent: 'Save' }), button('Cancel', () => { staffOpen = null; go('staff'); }, 'secondary')));
+      f.onsubmit = (e) => { e.preventDefault(); run(async () => { await ctx.api('PUT', `/admin/staff/${u.id}`, { fullName: name.value.trim(), email: optText(email.value) ?? undefined, phone: optText(phone.value) ?? undefined }); staffOpen = null; await refresh(); ctx.say('Saved', 'ok'); }); };
+      return f;
+    };
+    const passwordForm = (u) => {
+      const pw = input({ type: 'password', minLength: 10, maxLength: 200, autocomplete: 'new-password', required: true });
+      const f = ctx.h('form', { className: 'staff-edit' }, field(`New password for ${u.fullName} (at least 10 characters)`, pw),
+        ctx.h('p', { className: 'muted' }, 'They are signed out everywhere and must sign in with the new password. Tell them in person, not by message.'),
+        ctx.h('div', { className: 'inline-actions' }, ctx.h('button', { type: 'submit', textContent: 'Set password' }), button('Cancel', () => { staffOpen = null; go('staff'); }, 'secondary')));
+      f.onsubmit = (e) => { e.preventDefault(); run(async () => { await ctx.api('PUT', `/admin/staff/${u.id}/password`, { password: pw.value }); pw.value = ''; staffOpen = null; await refresh(); ctx.say(`Password changed for ${u.fullName}`, 'ok'); }); };
+      return f;
+    };
+
+    const rows = [];
+    for (const u of staff) {
+      const crewRole = u.role === 'conductor' || u.role === 'driver';
+      let bus = '';
+      if (crewRole) {
+        bus = select(busChoices(u), u.busId ?? '');
+        bus.disabled = !u.active;
+        bus.onchange = () => run(async () => { await ctx.api('PUT', `/admin/staff/${u.id}/bus`, { busId: bus.value ? Number(bus.value) : null }); await refresh(); }, `${u.fullName} updated`);
+      }
+      const actions = crewRole ? ctx.h('div', { className: 'inline-actions' },
+        button('Edit', () => { staffOpen = { id: u.id, mode: 'edit' }; go('staff'); }, 'secondary'),
+        u.role === 'conductor' ? button('Password', () => { staffOpen = { id: u.id, mode: 'password' }; go('staff'); }, 'secondary') : '',
+        button(u.active ? 'Deactivate' : 'Reactivate', () => run(async () => { await ctx.api('PUT', `/admin/staff/${u.id}/active`, { active: !u.active }); await refresh(); }), 'secondary')) : '';
+      rows.push(ctx.h('tr', {},
+        ctx.h('td', {}, u.fullName), ctx.h('td', {}, roleLabel[u.role] ?? u.role), ctx.h('td', {}, [u.email, u.phone].filter(Boolean).join(' / ') || '-'),
+        ctx.h('td', {}, bus || (u.busRegistration ?? '-')),
+        ctx.h('td', {}, ctx.h('span', { className: `pill ${u.active ? 'ok' : 'warn'}`, textContent: u.active ? 'Active' : 'Deactivated' })),
+        ctx.h('td', {}, actions)));
+      if (staffOpen?.id === u.id) {
+        rows.push(ctx.h('tr', {}, ctx.h('td', { colSpan: 6 }, staffOpen.mode === 'password' ? passwordForm(u) : form(u))));
+      }
     }
-    const sheet = ctx.h('div', { id: 'layoutSheet', className: 'card no-print' },
-      ctx.h('h2', {}, `Seat layout: ${data.registration}`),
-      ctx.h('p', { className: 'muted' }, 'This is how the bus is drawn for passengers and conductors. Changing the layout only moves the seats; seat numbers, tickets and QR codes stay the same.'),
-      field('Layout', pick),
-      button('Apply layout', () => run(async () => {
-        await ctx.api('PUT', `/admin/buses/${busId}/layout`, { layout: pick.value });
-        await load();
-        await showLayout(busId);
-      }, 'Layout updated')),
-      ctx.h('p', { className: 'muted center' }, 'Front of the bus'), grid);
-    root.append(sheet);
-    sheet.scrollIntoView({ block: 'start' });
+    const list = ctx.h('div', { className: 'scroll staff-table' }, ctx.h('table', {},
+      ctx.h('thead', {}, ctx.h('tr', {}, ['Name', 'Role', 'Contact', 'Works on bus', 'Status', ''].map((x) => ctx.h('th', {}, x)))),
+      ctx.h('tbody', {}, rows)));
+
+    const role = select([['conductor', 'Conductor (signs in to the app)'], ['driver', 'Driver (record only)']]);
+    const name = input({ maxLength: 100, required: true });
+    const email = input({ type: 'email', maxLength: 200 });
+    const phone = input({ maxLength: 30 });
+    const pw = input({ type: 'password', minLength: 10, autocomplete: 'new-password' });
+    const pwField = field('Password (at least 10 characters)', pw);
+    const busPick = select([['', '(no bus yet)'], ...activeBuses.map((b) => [b.id, b.registration])]);
+    role.onchange = () => pwField.classList.toggle('hidden', role.value === 'driver');
+    const add = ctx.h('form', { className: `card${addStaffOpen ? '' : ' hidden'}` }, ctx.h('h2', {}, 'Add staff'),
+      ctx.h('p', { className: 'muted' }, 'Conductors sign in with their email or phone and password. Share the password in person, not by message.'),
+      field('Role', role), field('Full name', name), ctx.h('div', { className: 'row' }, field('Email', email), field('Phone', phone)), pwField, field('Works on bus', busPick),
+      ctx.h('div', { className: 'inline-actions' }, ctx.h('button', { type: 'submit', textContent: 'Add staff member' }), button('Cancel', () => { addStaffOpen = false; add.classList.add('hidden'); }, 'secondary')));
+    add.onsubmit = (e) => {
+      e.preventDefault();
+      run(async () => {
+        const created = await ctx.api('POST', '/admin/staff', {
+          role: role.value, fullName: name.value.trim(), email: optText(email.value) ?? undefined, phone: optText(phone.value) ?? undefined,
+          password: role.value === 'conductor' ? pw.value : undefined,
+        });
+        if (busPick.value) await ctx.api('PUT', `/admin/staff/${created.id}/bus`, { busId: Number(busPick.value) });
+        addStaffOpen = false;
+        await refresh();
+      }, 'Staff member added');
+    };
+
+    return [
+      head(`Staff (${staff.length})`, button('Add staff', () => { addStaffOpen = true; add.classList.remove('hidden'); name.focus(); })),
+      add,
+      ctx.h('div', { className: 'card' }, list,
+        ctx.h('p', { className: 'muted' }, 'Choosing a bus for someone puts them on that bus and takes them off their previous one. A deactivated person is taken off their bus and signed out.')),
+    ];
   }
 
   // ---------- stops ----------
 
-  function stopsCard(stops) {
+  async function stopsPage() {
+    const stops = await ctx.api('GET', '/admin/stops');
     const name = input({ maxLength: 100, required: true });
     const lat = input({ type: 'number', step: 'any', min: -90, max: 90 });
     const lng = input({ type: 'number', step: 'any', min: -180, max: 180 });
@@ -166,17 +440,18 @@ window.Setup = (function () {
       e.preventDefault();
       run(async () => {
         await ctx.api('POST', '/admin/stops', { name: name.value.trim(), latitude: optNum(lat.value), longitude: optNum(lng.value) });
-        await load();
+        await refresh();
       }, 'Stop added');
     };
-    return card('Stops',
+    return [card('Stops',
       table(['Name', 'Latitude', 'Longitude'], stops.map((s) => [s.name, s.latitude ?? '-', s.longitude ?? '-'])),
-      ctx.h('h3', {}, 'Add a stop'), form);
+      ctx.h('h3', {}, 'Add a stop'), form)];
   }
 
   // ---------- routes ----------
 
-  function routesCard(routes, stops) {
+  async function routesPage() {
+    const [routes, stops] = await Promise.all([ctx.api('GET', '/admin/routes'), ctx.api('GET', '/admin/stops')]);
     const name = input({ maxLength: 100, required: true });
     const rows = ctx.h('div', {});
     const addRow = () => {
@@ -199,28 +474,30 @@ window.Setup = (function () {
         if (list.some((s) => !s.stopId)) throw new Error('Choose a stop on every line');
         const created = await ctx.api('POST', '/admin/routes', { name: name.value.trim(), stops: list });
         routeForFares = created.id;
-        await load();
-      }, 'Route created. Now set its fares below.');
+        await go('fares');
+        ctx.say('Route created. Now set its fares.', 'ok');
+      });
     };
-    return card('Routes',
+    return [card('Routes',
       table(['Route', 'Stops in order', ''], routes.map((r) => [
         ctx.h('span', {}, r.name, r.active ? '' : ctx.h('span', { className: 'pill warn', textContent: 'Deactivated' })),
         r.stops.map((s) => `${s.name} (${(s.distanceFromStartM / 1000).toFixed(1)} km)`).join(' > '),
-        button(r.active ? 'Deactivate' : 'Reactivate', () => run(async () => { await ctx.api('PUT', `/admin/routes/${r.id}/active`, { active: !r.active }); await load(); }), 'secondary'),
+        button(r.active ? 'Deactivate' : 'Reactivate', () => run(async () => { await ctx.api('PUT', `/admin/routes/${r.id}/active`, { active: !r.active }); await refresh(); }), 'secondary'),
       ])),
-      ctx.h('h3', {}, 'Add a route'), stops.length < 2 ? ctx.h('p', { className: 'muted' }, 'Add at least two stops first.') : form);
+      ctx.h('h3', {}, 'Add a route'), stops.length < 2 ? ctx.h('p', { className: 'muted' }, 'Add at least two stops first.') : form)];
   }
 
   // ---------- fares ----------
 
-  async function faresCard(routes) {
-    if (!routes.length) return card('Fares', ctx.h('p', { className: 'muted' }, 'Create a route first.'));
+  async function faresPage() {
+    const routes = await ctx.api('GET', '/admin/routes');
+    if (!routes.length) return [card('Fares', ctx.h('p', { className: 'muted' }, 'Create a route first.'))];
     if (!routes.some((r) => r.id === routeForFares)) routeForFares = routes[0].id;
     const route = routes.find((r) => r.id === routeForFares);
     const fares = await ctx.api('GET', `/admin/routes/${route.id}/fares`);
 
     const picker = select(routes.map((r) => [r.id, r.name]), route.id);
-    picker.onchange = () => { routeForFares = Number(picker.value); load(); };
+    picker.onchange = () => { routeForFares = Number(picker.value); refresh(); };
     const a = select(route.stops.map((s) => [s.stopId, s.name]));
     const b = select(route.stops.map((s) => [s.stopId, s.name]), route.stops[route.stops.length - 1].stopId);
     const amount = input({ type: 'number', min: 0, step: '0.01', required: true });
@@ -238,65 +515,33 @@ window.Setup = (function () {
           stopAId: Number(a.value), stopBId: Number(b.value), amountCents: cents(amount.value),
           effectiveFrom: from.value ? new Date(from.value).toISOString() : undefined,
         });
-        await load();
+        await refresh();
       }, 'Fare saved');
     };
     const day = (iso) => (iso ? new Date(iso).toLocaleString() : '-');
-    return card('Fares', field('Route', picker),
+    return [card('Fares', field('Route', picker),
       table(['Between', 'Fare', 'Starts', 'Ends'], fares.map((f) => [`${f.stopA} and ${f.stopB}`, ctx.money(f.amountCents), day(f.effectiveFrom), f.effectiveTo ? day(f.effectiveTo) : 'In force'])),
-      ctx.h('h3', {}, 'Set a fare'), form);
+      ctx.h('h3', {}, 'Set a fare'), form)];
   }
 
-  // ---------- staff ----------
-
-  function staffCard(staff) {
-    const role = select([['conductor', 'Conductor (signs in to the app)'], ['driver', 'Driver (record only)']]);
-    const name = input({ maxLength: 100, required: true });
-    const email = input({ type: 'email', maxLength: 200 });
-    const phone = input({ maxLength: 30 });
-    const pw = input({ type: 'password', minLength: 10, autocomplete: 'new-password' });
-    const pwField = field('Password (at least 10 characters)', pw);
-    role.onchange = () => pwField.classList.toggle('hidden', role.value === 'driver');
-    const form = ctx.h('form', {}, field('Role', role), field('Full name', name),
-      ctx.h('div', { className: 'row' }, field('Email', email), field('Phone', phone)), pwField,
-      ctx.h('button', { type: 'submit', textContent: 'Add staff member' }));
-    form.onsubmit = (e) => {
-      e.preventDefault();
-      run(async () => {
-        await ctx.api('POST', '/admin/staff', {
-          role: role.value, fullName: name.value.trim(), email: email.value.trim() || undefined, phone: phone.value.trim() || undefined,
-          password: role.value === 'conductor' ? pw.value : undefined,
-        });
-        pw.value = '';
-        await load();
-      }, 'Staff member added');
-    };
-    const rows = staff.map((u) => [
-      u.fullName, u.role, [u.email, u.phone].filter(Boolean).join(' / ') || '-',
-      ctx.h('span', { className: `pill ${u.active ? 'ok' : 'warn'}`, textContent: u.active ? 'Active' : 'Deactivated' }),
-      ['conductor', 'driver'].includes(u.role)
-        ? button(u.active ? 'Deactivate' : 'Reactivate', () => run(async () => { await ctx.api('PUT', `/admin/staff/${u.id}/active`, { active: !u.active }); await load(); }), 'secondary')
-        : '',
-    ]);
-    return card('Staff', table(['Name', 'Role', 'Contact', 'Status', ''], rows),
-      ctx.h('h3', {}, 'Add staff'), ctx.h('p', { className: 'muted' }, 'Conductors sign in with their email or phone and password. Share the password in person, not by message.'), form);
-  }
-
-  async function load() {
-    const keep = ['layoutSheet', 'qrSheet'].map((id) => document.getElementById(id)).filter(Boolean);
-    const [buses, stops, routes, staff] = await Promise.all([
-      ctx.api('GET', '/admin/buses'), ctx.api('GET', '/admin/stops'), ctx.api('GET', '/admin/routes'), ctx.api('GET', '/admin/staff'),
-    ]);
-    const fares = await faresCard(routes);
-    root.replaceChildren(busesCard(buses, staff), stopsCard(stops), routesCard(routes, stops), fares, staffCard(staff));
-    root.append(...keep);
-  }
+  const PAGES = {
+    buses: () => (busView.name === 'new' ? busNew() : busView.name === 'bus' ? busPage(busView.id) : busesList()),
+    staff: staffPage,
+    stops: stopsPage,
+    routes: routesPage,
+    fares: faresPage,
+  };
 
   return {
     show(context, element) {
       ctx = context;
       root = element;
-      return load().catch((err) => ctx.say(err.message, 'err'));
+      nav = ctx.h('nav', { className: 'subtabs no-print' });
+      nav.setAttribute('aria-label', 'Setup sections');
+      body = ctx.h('div', { id: 'setupBody' });
+      root.replaceChildren(nav, body);
+      busView = { name: 'list' };
+      return go(section);
     },
   };
 })();

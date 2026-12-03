@@ -22,3 +22,14 @@ export function seatLayout(seatCount, pattern = DEFAULT_LAYOUT) {
     return { seatNumber: i + 1, row: Math.floor(i / perRow) + 1, col: pos < left ? pos + 1 : pos + 2 };
   });
 }
+
+// Hand-drawn seat plans: a seat is a (row, col) cell. Anything not a seat is floor, so aisles are just empty cells.
+export const GRID_LIMITS = { rows: 40, cols: 9, seats: 120 };
+
+export function gridColumns(seats) {
+  return Math.max(1, ...seats.map((s) => s.col));
+}
+
+export function readingOrder(seats) {
+  return [...seats].sort((a, b) => a.row - b.row || a.col - b.col);
+}

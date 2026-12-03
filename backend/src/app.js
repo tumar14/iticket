@@ -5,11 +5,13 @@ import { errorHandler, HttpError } from './errors.js';
 import { rateLimit } from './ratelimit.js';
 import { publicBaseUrl, seatQrSvg } from './qr.js';
 import * as admin from './admin.js';
+import * as buses from './buses.js';
+import * as staff from './staff.js';
 import * as inbox from './inbox.js';
 import * as mm from './mobilemoney.js';
 import * as reports from './reports.js';
 import { PERIOD_NAMES } from './reports.js';
-import { DEFAULT_LAYOUT, LAYOUTS } from './layout.js';
+import { DEFAULT_LAYOUT, GRID_LIMITS, LAYOUTS, layoutColumns, seatLayout } from './layout.js';
 import * as svc from './service.js';
 import * as tracking from './tracking.js';
 import * as v from './validate.js';
@@ -233,25 +235,56 @@ export function createApp({ loginLimit = 10, publicLimit = 60, lostLimit = 10 } 
   const adm = express.Router();
   adm.use(requireAuth('owner', 'admin'));
 
-  adm.get('/buses', async (req, res) => res.json(await admin.listBuses(req.user.companyId)));
+  const busDetails = (b) => ({
+    registration: v.text(b.registration, 'registration', { required: true, max: 20 }),
+    make: v.text(b.make, 'make', { max: 50 }),
+    model: v.text(b.model, 'model', { max: 50 }),
+    yearOfManufacture: v.optionalYear(b.yearOfManufacture, 'yearOfManufacture'),
+    standingCapacity: v.int(b.standingCapacity ?? 0, 'standingCapacity', { min: 0, max: 100 }),
+  });
+  const seatPlan = (b) => v.seatGrid(b.seats, 'seats', GRID_LIMITS);
+
+  // A pattern drawn as seats, for the seat-plan editor to start from.
+  adm.get('/seat-pattern', async (req, res) => {
+    const layout = v.oneOf(req.query.layout, 'layout', LAYOUTS);
+    const count = v.int(Number(req.query.count), 'count', { min: 1, max: 100 });
+    res.json({ columns: layoutColumns(layout), seats: seatLayout(count, layout).map(({ row, col }) => ({ row, col })) });
+  });
+
+  adm.get('/buses', async (req, res) => res.json(await buses.listBuses(req.user.companyId)));
   adm.post('/buses', async (req, res) => {
     const b = v.body(req);
-    res.status(201).json(await admin.createBus(req.user.companyId, {
-      registration: v.text(b.registration, 'registration', { required: true, max: 20 }),
-      seatCount: v.int(b.seatCount, 'seatCount', { min: 1, max: 100 }),
-      standingCapacity: v.int(b.standingCapacity ?? 0, 'standingCapacity', { min: 0, max: 100 }),
-      layout: v.oneOf(b.layout ?? DEFAULT_LAYOUT, 'layout', LAYOUTS),
+    const plan = b.seats == null
+      ? { seatCount: v.int(b.seatCount, 'seatCount', { min: 1, max: 100 }), layout: v.oneOf(b.layout ?? DEFAULT_LAYOUT, 'layout', LAYOUTS) }
+      : { seats: seatPlan(b) };
+    res.status(201).json(await buses.createBus(req.user.companyId, {
+      ...busDetails(b), ...plan, driverId: v.optionalId(b.driverId, 'driverId'), conductorId: v.optionalId(b.conductorId, 'conductorId'),
     }));
+  });
+  adm.put('/buses/:id', async (req, res) => {
+    res.json(await buses.updateBusDetails(req.user.companyId, v.id(req.params.id, 'id'), busDetails(v.body(req))));
   });
   adm.put('/buses/:id/layout', async (req, res) => {
     const b = v.body(req);
-    await admin.setBusLayout(req.user.companyId, v.id(req.params.id, 'id'), v.oneOf(b.layout, 'layout', LAYOUTS));
+    const change = b.seats == null
+      ? { layout: v.oneOf(b.layout, 'layout', LAYOUTS) }
+      : { seats: seatPlan(b), renumber: b.renumber === true };
+    await buses.setBusLayout(req.user.companyId, v.id(req.params.id, 'id'), change);
     res.status(204).end();
   });
-  adm.get('/buses/:id/seats', async (req, res) => res.json(await admin.listSeats(req.user.companyId, v.id(req.params.id, 'id'))));
+  adm.get('/buses/:id/seats', async (req, res) => res.json(await buses.listSeats(req.user.companyId, v.id(req.params.id, 'id'))));
+  adm.put('/buses/:id/photo', express.raw({ type: ['image/jpeg', 'image/png', 'image/webp'], limit: '2mb' }), async (req, res) => {
+    if (!Buffer.isBuffer(req.body) || !req.body.length) throw new HttpError(415, 'BAD_IMAGE', 'Send the photo as a JPEG, PNG or WebP image');
+    await buses.setBusPhoto(req.user.companyId, v.id(req.params.id, 'id'), req.body);
+    res.status(204).end();
+  });
+  adm.delete('/buses/:id/photo', async (req, res) => {
+    await buses.deleteBusPhoto(req.user.companyId, v.id(req.params.id, 'id'));
+    res.status(204).end();
+  });
   adm.put('/buses/:id/crew', async (req, res) => {
     const b = v.body(req);
-    await admin.setBusCrew(req.user.companyId, v.id(req.params.id, 'id'), {
+    await buses.setBusCrew(req.user.companyId, v.id(req.params.id, 'id'), {
       driverId: v.optionalId(b.driverId, 'driverId'),
       conductorId: v.optionalId(b.conductorId, 'conductorId'),
     });
@@ -260,7 +293,7 @@ export function createApp({ loginLimit = 10, publicLimit = 60, lostLimit = 10 } 
   adm.put('/buses/:id/active', async (req, res) => {
     const b = v.body(req);
     if (typeof b.active !== 'boolean') throw new HttpError(400, 'BAD_INPUT', 'active: must be true or false');
-    await admin.setBusActive(req.user.companyId, v.id(req.params.id, 'id'), b.active);
+    await buses.setBusActive(req.user.companyId, v.id(req.params.id, 'id'), b.active);
     res.status(204).end();
   });
   adm.put('/routes/:id/active', async (req, res) => {
@@ -270,7 +303,7 @@ export function createApp({ loginLimit = 10, publicLimit = 60, lostLimit = 10 } 
     res.status(204).end();
   });
   adm.get('/buses/:id/qr', async (req, res) => {
-    const { registration, qrToken, seats } = await admin.listSeats(req.user.companyId, v.id(req.params.id, 'id'));
+    const { registration, qrToken, seats } = await buses.listSeats(req.user.companyId, v.id(req.params.id, 'id'));
     const base = publicBaseUrl(req);
     const doorUrl = `${base}/b/${encodeURIComponent(qrToken)}`;
     res.json({
@@ -285,7 +318,7 @@ export function createApp({ loginLimit = 10, publicLimit = 60, lostLimit = 10 } 
   adm.put('/buses/:id/seats/:number/blocked', async (req, res) => {
     const b = v.body(req);
     if (typeof b.blocked !== 'boolean') throw new HttpError(400, 'BAD_INPUT', 'blocked: must be true or false');
-    await admin.setSeatBlocked(req.user.companyId, v.id(req.params.id, 'id'), v.id(req.params.number, 'number'), b.blocked);
+    await buses.setSeatBlocked(req.user.companyId, v.id(req.params.id, 'id'), v.id(req.params.number, 'number'), b.blocked);
     res.status(204).end();
   });
 
@@ -371,28 +404,46 @@ export function createApp({ loginLimit = 10, publicLimit = 60, lostLimit = 10 } 
     res.json({ ...(await tracking.mapOverview(req.user.companyId)), tileUrl: mapTiles.url, attribution: process.env.MAP_ATTRIBUTION ?? null });
   });
 
-  adm.get('/staff', async (req, res) => res.json(await admin.listStaff(req.user.companyId)));
+  const contact = (b) => ({
+    fullName: v.text(b.fullName, 'fullName', { required: true, max: 100 }),
+    email: v.optionalEmail(b.email, 'email'),
+    phone: v.text(b.phone, 'phone', { max: 30 }),
+  });
+  adm.get('/staff', async (req, res) => res.json(await staff.listStaff(req.user.companyId)));
   adm.post('/staff', async (req, res) => {
     const b = v.body(req);
     const role = v.oneOf(b.role, 'role', ['conductor', 'driver']);
-    const email = v.optionalEmail(b.email, 'email');
-    const phone = v.text(b.phone, 'phone', { max: 30 });
-    if (role === 'conductor' && (!email && !phone || b.password == null)) {
+    const who = contact(b);
+    if (role === 'conductor' && (!who.email && !who.phone || b.password == null)) {
       throw new HttpError(400, 'BAD_INPUT', 'conductor needs a password and an email or phone to sign in');
     }
-    res.status(201).json(await admin.createStaff(req.user.companyId, {
-      role, email, phone,
-      fullName: v.text(b.fullName, 'fullName', { required: true, max: 100 }),
-      password: b.password == null ? null : v.password(b.password, 'password'),
-    }));
+    const created = await staff.createStaff(req.user.companyId, { role, ...who, password: b.password == null ? null : v.password(b.password, 'password') });
+    res.status(201).json(created);
+  });
+  adm.put('/staff/:id', async (req, res) => {
+    res.json(await staff.updateStaff(req.user.companyId, v.id(req.params.id, 'id'), contact(v.body(req))));
+  });
+  adm.put('/staff/:id/password', async (req, res) => {
+    await staff.resetStaffPassword(req.user.companyId, v.id(req.params.id, 'id'), v.password(v.body(req).password, 'password'));
+    res.status(204).end();
+  });
+  adm.put('/staff/:id/bus', async (req, res) => {
+    await staff.setStaffBus(req.user.companyId, v.id(req.params.id, 'id'), v.optionalId(v.body(req).busId, 'busId'));
+    res.status(204).end();
   });
   adm.put('/staff/:id/active', async (req, res) => {
     const b = v.body(req);
     if (typeof b.active !== 'boolean') throw new HttpError(400, 'BAD_INPUT', 'active: must be true or false');
-    await admin.setStaffActive(req.user.companyId, v.id(req.params.id, 'id'), b.active);
+    await staff.setStaffActive(req.user.companyId, v.id(req.params.id, 'id'), b.active);
     res.status(204).end();
   });
   app.use('/admin', adm);
+
+  app.get('/bus-photo/:token', rateLimit(publicLimit, 60_000), async (req, res) => {
+    const photo = await buses.busPhotoByToken(req.params.token);
+    if (!photo) throw new HttpError(404, 'NO_PHOTO', 'No photo for this bus');
+    res.set({ 'Content-Type': photo.contentType, 'Cache-Control': 'no-cache' }).send(photo.data);
+  });
 
   const pub = express.Router();
   pub.use(rateLimit(publicLimit, 60_000));

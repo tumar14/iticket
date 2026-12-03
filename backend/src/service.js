@@ -1,7 +1,6 @@
 import { pool, withTransaction } from './db.js';
 import { HttpError } from './errors.js';
 import { quoteFare, orderedStops, computeChange, freeSeatIds } from './fare.js';
-import { layoutColumns } from './layout.js';
 
 const PG_EXCLUSION = '23P01';
 const PG_UNIQUE = '23505';
@@ -28,7 +27,7 @@ async function getTrip(db, tripId, companyId) {
   const { rows } = await db.query(
     `SELECT t.id, t.company_id AS "companyId", t.bus_id AS "busId", t.route_id AS "routeId",
             t.direction, t.status, b.registration, b.seat_count AS "seatCount",
-            b.standing_capacity AS "standingCapacity", b.layout
+            b.standing_capacity AS "standingCapacity", b.layout_columns AS "layoutColumns"
        FROM trips t JOIN buses b ON b.id = t.bus_id
       WHERE t.id = $1 AND t.company_id = $2`,
     [tripId, companyId],
@@ -240,7 +239,7 @@ export async function tripDashboard({ companyId, tripId }) {
   const collectedByMethod = Object.fromEntries(payments.rows.map((r) => [r.method, Number(r.cents)]));
 
   return {
-    trip: { id: trip.id, registration: trip.registration, direction: trip.direction, status: trip.status, layoutColumns: layoutColumns(trip.layout) },
+    trip: { id: trip.id, registration: trip.registration, direction: trip.direction, status: trip.status, layoutColumns: trip.layoutColumns },
     stops: orderedStops(route.stops, trip.direction).map(({ stopId, name }) => ({ stopId, name })),
     totals: {
       totalSeats: trip.seatCount,
@@ -305,7 +304,7 @@ export async function seatTokenQuote(qrToken, boardStopId, alightStopId) {
 // The bus token identifies the bus; the trip is whatever is active on it. Seats are addressed by number, never by internal id.
 async function resolveBusToken(busToken) {
   const { rows } = await pool.query(
-    `SELECT b.id AS "busId", b.registration, b.layout, t.id AS "tripId", t.company_id AS "companyId", t.route_id AS "routeId", t.direction
+    `SELECT b.id AS "busId", b.registration, b.layout_columns AS "layoutColumns", t.id AS "tripId", t.company_id AS "companyId", t.route_id AS "routeId", t.direction
        FROM buses b JOIN trips t ON t.bus_id = b.id AND t.status = 'active'
       WHERE b.qr_token = $1 AND b.active`,
     [busToken],
@@ -316,14 +315,15 @@ async function resolveBusToken(busToken) {
 
 export async function busSeatMap(busToken) {
   const ctx = await resolveBusToken(busToken);
-  const [{ stops }, seats] = await Promise.all([
+  const [{ stops }, seats, photo] = await Promise.all([
     loadRouteData(pool, ctx.routeId),
     pool.query('SELECT seat_number AS "seatNumber", blocked, layout_row AS row, layout_col AS col FROM seats WHERE bus_id = $1 ORDER BY seat_number', [ctx.busId]),
+    pool.query('SELECT extract(epoch FROM updated_at)::bigint AS v FROM bus_photos WHERE bus_id = $1', [ctx.busId]),
   ]);
   return {
     tripId: ctx.tripId,
-    bus: { registration: ctx.registration },
-    columns: layoutColumns(ctx.layout),
+    bus: { registration: ctx.registration, photoUrl: photo.rows[0] ? `/bus-photo/${encodeURIComponent(busToken)}?v=${photo.rows[0].v}` : null },
+    columns: ctx.layoutColumns,
     stops: orderedStops(stops, ctx.direction).map(({ stopId, name }) => ({ stopId, name })),
     seats: seats.rows,
   };

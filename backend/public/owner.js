@@ -18,10 +18,19 @@ function say(text, kind = '') {
 }
 
 async function api(method, path, body) {
+  return send(method, path, body ? JSON.stringify(body) : undefined, 'application/json');
+}
+
+// Sends a file as it is (the bus photo), with its own content type.
+function upload(method, path, blob) {
+  return send(method, path, blob, blob.type);
+}
+
+async function send(method, path, body, contentType) {
   const res = await fetch(path, {
     method,
-    headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) },
-    body: body ? JSON.stringify(body) : undefined,
+    headers: { 'content-type': contentType, ...(token ? { authorization: `Bearer ${token}` } : {}) },
+    body,
   });
   const json = res.status === 204 ? null : await res.json();
   if (res.status === 401 && path !== '/auth/login') { signOut(); throw new Error('Session expired, sign in again'); }
@@ -190,7 +199,7 @@ function openTab(name) {
     $(`tab${n[0].toUpperCase()}${n.slice(1)}`).classList.toggle('active', name === n);
   }
   say('');
-  if (name === 'setup') Setup.show({ api, h, say, money }, $('setup'));
+  if (name === 'setup') Setup.show({ api, upload, h, say, money }, $('setup'));
   else if (name === 'reports') InboxUi.show({ api, h, say, refreshCounts }, $('reports'));
   else Promise.all([loadMap(), loadFleet(), loadPayments(), loadReport()]).catch((e) => say(e.message, 'err'));
   refreshCounts().catch(() => {});

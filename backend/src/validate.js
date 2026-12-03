@@ -86,3 +86,28 @@ export function body(req) {
   }
   return req.body;
 }
+
+export function optionalYear(value, field) {
+  if (value == null || value === '') return null;
+  return int(value, field, { min: 1950, max: new Date().getUTCFullYear() + 1 });
+}
+
+// Seat plan: [{ row, col, seatNumber? }]. seatNumber names an existing seat; without it the seat is new.
+export function seatGrid(value, field, { rows, cols, seats }) {
+  if (!Array.isArray(value) || value.length < 1 || value.length > seats) throw bad(field, `provide 1 to ${seats} seats`);
+  const taken = new Set();
+  const numbers = new Set();
+  return value.map((s, i) => {
+    const row = int(s?.row, `${field}[${i}].row`, { min: 1, max: rows });
+    const col = int(s?.col, `${field}[${i}].col`, { min: 1, max: cols });
+    if (taken.has(`${row},${col}`)) throw bad(field, `two seats share row ${row}, column ${col}`);
+    taken.add(`${row},${col}`);
+    let seatNumber = null;
+    if (s.seatNumber != null) {
+      seatNumber = int(s.seatNumber, `${field}[${i}].seatNumber`, { min: 1, max: 1_000_000 });
+      if (numbers.has(seatNumber)) throw bad(field, `seat ${seatNumber} appears twice`);
+      numbers.add(seatNumber);
+    }
+    return { row, col, seatNumber };
+  });
+}

@@ -1,7 +1,6 @@
 import { pool } from './db.js';
 import { HttpError } from './errors.js';
 import { orderedStops } from './fare.js';
-import { layoutColumns } from './layout.js';
 
 const TZ = 'Africa/Mbabane';
 
@@ -126,7 +125,7 @@ export async function tripReport(companyId, tripId) {
 // Everything the conductor app needs to price and issue tickets with no signal.
 export async function tripPack(companyId, tripId) {
   const trip = await pool.query(
-    `SELECT t.id, t.status, t.direction, t.route_id AS "routeId", t.bus_id AS "busId", b.registration, b.standing_capacity AS "standingCapacity", b.layout
+    `SELECT t.id, t.status, t.direction, t.route_id AS "routeId", t.bus_id AS "busId", b.registration, b.standing_capacity AS "standingCapacity", b.layout_columns AS "layoutColumns"
        FROM trips t JOIN buses b ON b.id = t.bus_id WHERE t.id = $1 AND t.company_id = $2`,
     [tripId, companyId],
   );
@@ -147,7 +146,7 @@ export async function tripPack(companyId, tripId) {
     pool.query('SELECT id, seat_number AS "seatNumber", blocked, layout_row AS row, layout_col AS col FROM seats WHERE bus_id = $1 ORDER BY seat_number', [t.busId]),
   ]);
   return {
-    trip: { id: t.id, status: t.status, direction: t.direction, registration: t.registration, standingCapacity: t.standingCapacity, layoutColumns: layoutColumns(t.layout) },
+    trip: { id: t.id, status: t.status, direction: t.direction, registration: t.registration, standingCapacity: t.standingCapacity, layoutColumns: t.layoutColumns },
     stops: orderedStops(stops.rows, t.direction),
     fareRules: rules.rows,
     seats: seats.rows,

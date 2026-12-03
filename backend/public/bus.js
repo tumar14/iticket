@@ -107,6 +107,7 @@ async function init() {
     return;
   }
   $('title').textContent = `Bus ${map.bus.registration}`;
+  if (map.bus.photoUrl) { $('busPhoto').src = map.bus.photoUrl; $('busPhoto').classList.remove('hidden'); }
   const saved = store.get();
   if (saved && saved.tripId === map.tripId) { showTicket(saved.ticket); return; }
   const fill = (sel) => sel.replaceChildren(new Option('Choose...', ''), ...map.stops.map((s) => new Option(s.name, s.stopId)));

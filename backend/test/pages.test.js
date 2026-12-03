@@ -28,7 +28,7 @@ test('the conductor app shares the server fare engine and ships an offline worke
   assert.equal(fare.status, 200);
   assert.match(fare.headers.get('content-type'), /javascript/);
   assert.match(await fare.text(), /export function quoteFare/);
-  for (const path of ['/sw.js', '/manifest.webmanifest', '/conductor.js', '/passenger.js', '/owner.js', '/setup.js', '/charts.js', '/logo.svg', '/map.js', '/inbox.js', '/bus.js', '/lost.js', '/ticketqr.js', '/vendor/qrcode.js', '/app.css']) {
+  for (const path of ['/sw.js', '/manifest.webmanifest', '/conductor.js', '/passenger.js', '/owner.js', '/setup.js', '/seateditor.js', '/charts.js', '/logo.svg', '/map.js', '/inbox.js', '/bus.js', '/lost.js', '/ticketqr.js', '/vendor/qrcode.js', '/app.css']) {
     assert.equal((await fetch(base + path)).status, 200, path);
   }
 });
