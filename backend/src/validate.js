@@ -13,6 +13,15 @@ export function optionalId(value, field) {
   return value == null ? null : id(value, field);
 }
 
+// A list of distinct ids, for example the conductors of a bus. Missing means none.
+export function idList(value, field, { max }) {
+  if (value == null) return [];
+  if (!Array.isArray(value) || value.length > max) throw bad(field, `must be a list of up to ${max} ids`);
+  const ids = value.map((x, i) => id(x, `${field}[${i}]`));
+  if (new Set(ids).size !== ids.length) throw bad(field, 'must not repeat a person');
+  return ids;
+}
+
 export function cents(value, field) {
   if (!Number.isSafeInteger(value) || value < 0 || value > 100_000_000) throw bad(field, 'must be whole cents');
   return value;

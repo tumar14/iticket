@@ -55,7 +55,7 @@ test('creates a usable test company, keeps passwords out of the output, and will
   assert.equal(await n('SELECT count(*)::int AS n FROM stops'), 4);
   assert.equal(await n('SELECT count(*)::int AS n FROM fare_rules'), 6);
   assert.equal(await n('SELECT count(*)::int AS n FROM seats'), 15);
-  assert.equal(await n(`SELECT count(*)::int AS n FROM buses WHERE driver_id IS NOT NULL AND conductor_id IS NOT NULL`), 1);
+  assert.equal(await n(`SELECT count(*)::int AS n FROM buses b WHERE driver_id IS NOT NULL AND standby_driver_id IS NOT NULL AND EXISTS (SELECT 1 FROM bus_conductors c WHERE c.bus_id = b.id)`), 1);
 
   const again = run(join(dir, 'second.txt'));
   assert.equal(again.status, 1);

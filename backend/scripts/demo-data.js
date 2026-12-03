@@ -1,5 +1,5 @@
 // Usage: node scripts/demo-data.js <credentials-file>
-// Creates one small TEST company in an empty database: an owner, a conductor and a driver, four stops, a route, fares and a bus.
+// Creates one small TEST company in an empty database: an owner, a conductor, a driver and a standby driver, four stops, a route, fares and a bus.
 // The passwords are generated here and written to <credentials-file> (created new, mode 600). They are never printed.
 // The fares are made up for testing and are not the approved tariff. Refuses to run in production.
 import { randomBytes } from 'node:crypto';
@@ -51,7 +51,7 @@ try {
         await db.query(`INSERT INTO users (company_id, role, full_name, email, password_hash) VALUES ($1,$2,$3,$4,$5)`,
           [c.rows[0].id, role, name, who.email, await hashPassword(who.password)]);
       }
-      await db.query(`INSERT INTO users (company_id, role, full_name, phone) VALUES ($1,'driver','Demo Driver','+26870000000')`, [c.rows[0].id]);
+      await db.query(`INSERT INTO users (company_id, role, full_name, phone) VALUES ($1,'driver','Demo Driver','+26870000000'), ($1,'driver','Demo Standby Driver','+26870000001')`, [c.rows[0].id]);
       return c.rows[0].id;
     });
 
@@ -60,10 +60,11 @@ try {
     const route = await admin.createRoute(companyId, { name: 'Mbabane - Manzini', stops: stops.map((s, i) => ({ stopId: s.id, distanceFromStartM: STOPS[i].m })) });
     for (const [a, b, cents] of FARE_CENTS) await admin.setFare(companyId, route.id, { stopAId: stops[a].id, stopBId: stops[b].id, amountCents: cents });
 
-    const crew = (await pool.query(`SELECT id, role FROM users WHERE company_id = $1 AND role IN ('driver','conductor')`, [companyId])).rows;
+    const crew = (await pool.query(`SELECT id, role, full_name FROM users WHERE company_id = $1 AND role IN ('driver','conductor')`, [companyId])).rows;
     await buses.createBus(companyId, {
       registration: 'DEMO 001', make: 'Toyota', model: 'Quantum', yearOfManufacture: 2020, seatCount: 15, layout: '2+2', standingCapacity: 0,
-      driverId: crew.find((u) => u.role === 'driver').id, conductorId: crew.find((u) => u.role === 'conductor').id,
+      driverId: crew.find((u) => u.full_name === 'Demo Driver').id, standbyDriverId: crew.find((u) => u.full_name === 'Demo Standby Driver').id,
+      conductorIds: [crew.find((u) => u.role === 'conductor').id],
     });
     console.log(`Created "${COMPANY}": owner ${owner.email}, conductor ${conductor.email}, 1 route with 6 test fares, bus DEMO 001.`);
     console.log(`Passwords are in ${file}`);

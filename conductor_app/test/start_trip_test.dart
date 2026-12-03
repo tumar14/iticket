@@ -59,7 +59,7 @@ void main() {
     final store = ConductorStore(baseUrl: 'http://test', httpClient: client, persistence: persistence);
     await tester.runAsync(store.restore);
     store.options = const SetupOptions(
-      buses: [NamedItem(1, 'BUS 1', defaultDriverId: 20), NamedItem(2, 'BUS 2')],
+      buses: [NamedItem(1, 'BUS 1', defaultDriverId: 20, standbyDriverId: 21), NamedItem(2, 'BUS 2')],
       routes: [NamedItem(5, 'Mbabane - Manzini')],
       drivers: [NamedItem(20, 'Driver One'), NamedItem(21, 'Driver Two')],
     );
@@ -74,16 +74,16 @@ void main() {
     }
 
     await pick(0, 'BUS 1');
-    expect(find.text('Driver One'), findsOneWidget);
+    expect(find.text('Driver One (main driver)'), findsOneWidget);
 
     await pick(0, 'BUS 2');
-    expect(find.text('Driver One'), findsNothing);
+    expect(find.text('Driver One (main driver)'), findsNothing);
     await pick(0, 'BUS 1');
-    expect(find.text('Driver One'), findsOneWidget);
+    expect(find.text('Driver One (main driver)'), findsOneWidget);
 
     await tester.tap(find.byType(DropdownButtonFormField<int?>));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Driver Two').last);
+    await tester.tap(find.text('Driver Two (standby driver)').last);
     await tester.pumpAndSettle();
     await pick(1, 'Mbabane - Manzini');
 

@@ -181,7 +181,7 @@ test('changing the password needs the current one and ends other sessions', { sk
 
 test('a bus is assigned a route; conductors can only start that route, owners can override', { skip }, async () => {
   const conId = (await api('GET', '/admin/staff', { token: s.owner })).json.find((u) => u.email === 'con@a.test').id;
-  const made = await api('POST', '/admin/buses', { token: s.owner, body: { registration: 'RT 1', seatCount: 4, routeId: 1, conductorId: conId } });
+  const made = await api('POST', '/admin/buses', { token: s.owner, body: { registration: 'RT 1', seatCount: 4, routeId: 1, conductorIds: [conId] } });
   assert.equal(made.status, 201, JSON.stringify(made.json));
   assert.equal(made.json.routeId, 1);
   s.bus = made.json.id;

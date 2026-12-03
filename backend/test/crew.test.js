@@ -78,15 +78,15 @@ test('assigning a crew validates role, company and activity', { skip }, async ()
   const crew = (busId, body, token = s.owner) => api('PUT', `/admin/buses/${busId}/crew`, { token, body });
 
   assert.equal((await crew(1, { driverId: s.ids.c1 })).status, 422);
-  assert.equal((await crew(1, { conductorId: s.ids.d1 })).status, 422);
+  assert.equal((await crew(1, { conductorIds: [s.ids.d1] })).status, 422);
   assert.equal((await crew(1, { driverId: 9999 })).status, 422);
   assert.equal((await crew(99, { driverId: s.ids.d1 })).status, 404);
   assert.equal((await crew(1, { driverId: s.ids.d1 }, s.ownerB)).status, 404);
   assert.equal((await crew(1, { driverId: s.ids.d1 }, s.c1)).status, 403);
 
-  assert.equal((await crew(1, { driverId: s.ids.d1, conductorId: s.ids.c1 })).status, 204);
+  assert.equal((await crew(1, { driverId: s.ids.d1, conductorIds: [s.ids.c1] })).status, 204);
   const bus = (await api('GET', '/admin/buses', { token: s.owner })).json.find((b) => b.id === 1);
-  assert.deepEqual([bus.driverName, bus.conductorName], ['Driver One', 'Con One']);
+  assert.deepEqual([bus.driverName, bus.conductors.map((c) => c.fullName)], ['Driver One', ['Con One']]);
 });
 
 test('a bus assigned to one conductor is hidden from and refused to another', { skip }, async () => {
@@ -124,7 +124,7 @@ test('owners can start trips on any bus; clearing the assignment frees it', { sk
   assert.equal(t.status, 201);
   await api('POST', `/trips/${t.json.id}/complete`, { token: s.owner });
 
-  assert.equal((await api('PUT', '/admin/buses/1/crew', { token: s.owner, body: { driverId: null, conductorId: null } })).status, 204);
+  assert.equal((await api('PUT', '/admin/buses/1/crew', { token: s.owner, body: { driverId: null, conductorIds: [] } })).status, 204);
   assert.deepEqual((await api('GET', '/setup-options', { token: s.c2 })).json.buses.map((b) => b.registration), ['BUS 1', 'BUS 2']);
   const t2 = await api('POST', '/trips', { token: s.c2, body: { busId: 1, routeId: 1, direction: 'outbound' } });
   assert.equal(t2.status, 201);

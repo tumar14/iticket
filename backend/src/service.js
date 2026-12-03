@@ -40,13 +40,15 @@ async function getTrip(db, tripId, companyId) {
 export async function startTrip(user, { busId, routeId, direction, driverId }) {
   try {
     return await withTransaction(async (db) => {
-      const bus = await db.query('SELECT b.id, b.registration, b.driver_id, b.conductor_id, b.route_id, r.name AS route_name FROM buses b LEFT JOIN routes r ON r.id = b.route_id WHERE b.id = $1 AND b.company_id = $2 AND b.active', [busId, user.companyId]);
+      const bus = await db.query(`SELECT b.id, b.registration, b.driver_id, b.route_id, r.name AS route_name,
+              (SELECT count(*) FROM bus_conductors WHERE bus_id = b.id)::int AS conductors,
+              EXISTS (SELECT 1 FROM bus_conductors WHERE bus_id = b.id AND user_id = $3) AS mine
+         FROM buses b LEFT JOIN routes r ON r.id = b.route_id WHERE b.id = $1 AND b.company_id = $2 AND b.active`, [busId, user.companyId, user.id]);
       const route = await db.query('SELECT id FROM routes WHERE id = $1 AND company_id = $2 AND active', [routeId, user.companyId]);
       if (!bus.rows[0]) throw new HttpError(404, 'BUS_NOT_FOUND', 'Bus not found');
       if (!route.rows[0]) throw new HttpError(404, 'ROUTE_NOT_FOUND', 'Route not found');
-      const assigned = bus.rows[0].conductor_id;
-      if (user.role === 'conductor' && assigned != null && assigned !== user.id) {
-        throw new HttpError(403, 'NOT_ASSIGNED', 'This bus is assigned to another conductor');
+      if (user.role === 'conductor' && bus.rows[0].conductors > 0 && !bus.rows[0].mine) {
+        throw new HttpError(403, 'NOT_ASSIGNED', 'This bus is assigned to other conductors');
       }
       if (user.role === 'conductor' && bus.rows[0].route_id != null && bus.rows[0].route_id !== routeId) {
         throw new HttpError(403, 'WRONG_ROUTE', `${bus.rows[0].registration} is assigned to route ${bus.rows[0].route_name}. Ask the owner to change it if the bus is running another route.`);

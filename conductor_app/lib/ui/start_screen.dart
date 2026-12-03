@@ -76,7 +76,17 @@ class _StartScreenState extends State<StartScreen> {
                   decoration: const InputDecoration(labelText: 'Driver', border: OutlineInputBorder()),
                   items: [
                     const DropdownMenuItem<int?>(value: null, child: Text('(no driver)')),
-                    for (final NamedItem d in o.drivers) DropdownMenuItem<int?>(value: d.id, child: Text(d.label)),
+                    // The bus's own drivers are labelled so the standby driver is easy to pick when the main one is away.
+                    for (final NamedItem d in o.drivers)
+                      DropdownMenuItem<int?>(
+                        value: d.id,
+                        child: Text(() {
+                          final bus = o.buses.where((b) => b.id == _bus).firstOrNull;
+                          if (bus?.defaultDriverId == d.id) return '${d.label} (main driver)';
+                          if (bus?.standbyDriverId == d.id) return '${d.label} (standby driver)';
+                          return d.label;
+                        }()),
+                      ),
                   ],
                   onChanged: (v) => setState(() => _driver = v),
                 ),

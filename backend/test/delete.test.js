@@ -121,7 +121,7 @@ test('staff: an unused person is deleted and freed from their bus; people with h
 
   // A conductor with a trip on record (Con A ran the trip below) is kept.
   const conId = (await api('GET', '/admin/staff', { token: s.owner })).json.find((u) => u.fullName === 'Con A').id;
-  const bus2 = (await api('POST', '/admin/buses', { token: s.owner, body: { registration: 'CREW 2', seatCount: 4, conductorId: conId } })).json;
+  const bus2 = (await api('POST', '/admin/buses', { token: s.owner, body: { registration: 'CREW 2', seatCount: 4, conductorIds: [conId] } })).json;
   const trip = await api('POST', '/trips', { token: s.con, body: { busId: bus2.id, routeId: s.route, direction: 'outbound' } });
   assert.equal(trip.status, 201, JSON.stringify(trip.json));
   const refused = await del(`/staff/${conId}`);

@@ -12,11 +12,13 @@ const FROM = 'FROM bus_faults f JOIN buses b ON b.id = f.bus_id LEFT JOIN users 
 // Owners can report on any of their buses. A conductor only on the bus they are assigned to or are running right now.
 export async function reportFault(user, busId, { severity, description }) {
   return withTransaction(async (db) => {
-    const bus = await db.query('SELECT id, conductor_id FROM buses WHERE id = $1 AND company_id = $2 FOR UPDATE', [busId, user.companyId]);
+    const bus = await db.query('SELECT id FROM buses WHERE id = $1 AND company_id = $2 FOR UPDATE', [busId, user.companyId]);
     if (!bus.rows[0]) throw new HttpError(404, 'BUS_NOT_FOUND', 'Bus not found');
     if (user.role === 'conductor') {
-      const running = await db.query(`SELECT 1 FROM trips WHERE bus_id = $1 AND conductor_id = $2 AND status = 'active'`, [busId, user.id]);
-      if (bus.rows[0].conductor_id !== user.id && !running.rowCount) throw new HttpError(403, 'NOT_YOUR_BUS', 'You can only report faults on your own bus');
+      const mine = await db.query(
+        `SELECT 1 FROM bus_conductors WHERE bus_id = $1 AND user_id = $2
+         UNION ALL SELECT 1 FROM trips WHERE bus_id = $1 AND conductor_id = $2 AND status = 'active'`, [busId, user.id]);
+      if (!mine.rowCount) throw new HttpError(403, 'NOT_YOUR_BUS', 'You can only report faults on your own bus');
     }
     const { rows } = await db.query(
       'INSERT INTO bus_faults (company_id, bus_id, reported_by, severity, description) VALUES ($1,$2,$3,$4,$5) RETURNING id',

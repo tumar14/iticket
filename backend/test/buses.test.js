@@ -83,13 +83,13 @@ const grid = (seats) => seats.map((x) => [x.seatNumber, x.row, x.col]);
 test('a bus is registered with its details, crew and a hand-drawn seat plan in one step', { skip }, async () => {
   const res = await post({
     registration: 'FULL 1', make: 'Toyota', model: 'Quantum', yearOfManufacture: 2019, standingCapacity: 2,
-    driverId: s.driver, conductorId: s.conductor,
+    driverId: s.driver, conductorIds: [s.conductor],
     seats: [seat(2, 4), seat(1, 1), seat(1, 2), seat(1, 4), seat(2, 1), seat(2, 2)],
   });
   assert.equal(res.status, 201);
   assert.deepEqual(
-    { make: res.json.make, model: res.json.model, y: res.json.yearOfManufacture, n: res.json.seatCount, layout: res.json.layout, cols: res.json.layoutColumns, d: res.json.driverId, c: res.json.conductorId },
-    { make: 'Toyota', model: 'Quantum', y: 2019, n: 6, layout: 'custom', cols: 4, d: s.driver, c: s.conductor });
+    { make: res.json.make, model: res.json.model, y: res.json.yearOfManufacture, n: res.json.seatCount, layout: res.json.layout, cols: res.json.layoutColumns, d: res.json.driverId, c: res.json.conductorIds },
+    { make: 'Toyota', model: 'Quantum', y: 2019, n: 6, layout: 'custom', cols: 4, d: s.driver, c: [s.conductor] });
   s.full = res.json.id;
   // Numbered in reading order, whatever order the plan arrived in. The aisle is simply column 3.
   assert.deepEqual(grid((await seatsOf(s.full)).seats), [[1, 1, 1], [2, 1, 2], [3, 1, 4], [4, 2, 1], [5, 2, 2], [6, 2, 4]]);
@@ -105,7 +105,7 @@ test('registration checks: details, year, crew from another company, seat plans'
   await bad({ yearOfManufacture: 'old' });
   await bad({ make: 'x'.repeat(51) });
   await bad({ driverId: s.driverB }, 422);
-  await bad({ conductorId: s.driver }, 422);
+  await bad({ conductorIds: [s.driver] }, 422);
   await bad({ seats: [] });
   await bad({ seats: [seat(1, 1), seat(1, 1)] });
   await bad({ seats: [seat(1, 10)] });
@@ -153,7 +153,7 @@ test('seat plan edit is validated and company scoped', { skip }, async () => {
 });
 
 test('a seat with ticket history cannot be removed, but can be moved; renumbering is refused after tickets', { skip }, async () => {
-  await api('PUT', `/admin/buses/${s.full}/crew`, { token: s.owner, body: { driverId: null, conductorId: s.conductor } });
+  await api('PUT', `/admin/buses/${s.full}/crew`, { token: s.owner, body: { driverId: null, standbyDriverId: null, conductorIds: [s.conductor] } });
   const trip = await api('POST', '/trips', { token: s.con, body: { busId: s.full, routeId: 1, direction: 'outbound' } });
   assert.equal(trip.status, 201, JSON.stringify(trip.json));
   const bus = await seatsOf(s.full);
@@ -285,7 +285,7 @@ test('staff: list shows the assigned bus; edit contact; reset password signs the
 test('deactivating a conductor frees their bus and ends their sessions', { skip }, async () => {
   assert.equal((await api('PUT', `/admin/staff/${s.conductor}/active`, { token: s.owner, body: { active: false } })).status, 204);
   const bus = (await api('GET', '/admin/buses', { token: s.owner })).json.find((b) => b.id === s.full);
-  assert.equal(bus.conductorId, null, 'the bus is not locked to someone who can no longer sign in');
+  assert.deepEqual(bus.conductors, [], 'the bus is not locked to someone who can no longer sign in');
   assert.equal((await api('GET', '/trips/1/dashboard', { token: s.con })).status, 401);
   assert.equal((await api('PUT', `/admin/staff/${s.conductor}/bus`, { token: s.owner, body: { busId: s.full } })).json.error, 'USER_INACTIVE');
   await api('PUT', `/admin/staff/${s.conductor}/active`, { token: s.owner, body: { active: true } });

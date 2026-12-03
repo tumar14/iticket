@@ -15,12 +15,25 @@ async function checkRoute(db, companyId, routeId) {
   if (!r.rows[0]) throw new HttpError(422, 'ROUTE_NOT_FOUND', 'No active route with that id');
 }
 
-async function checkCrew(db, companyId, { driverId, conductorId }) {
-  for (const [id, role, code] of [[driverId, 'driver', 'DRIVER_NOT_FOUND'], [conductorId, 'conductor', 'CONDUCTOR_NOT_FOUND']]) {
+export const MAX_CONDUCTORS = 10;
+
+// Staff must belong to the company, be active and have the matching role. Null means "nobody".
+async function checkCrew(db, companyId, { driverId, standbyDriverId, conductorIds }) {
+  if (driverId != null && driverId === standbyDriverId) throw new HttpError(422, 'SAME_DRIVER', 'The standby driver must be a different person from the main driver');
+  const checks = [[driverId, 'driver', 'DRIVER_NOT_FOUND'], [standbyDriverId, 'driver', 'STANDBY_NOT_FOUND'], ...conductorIds.map((id) => [id, 'conductor', 'CONDUCTOR_NOT_FOUND'])];
+  for (const [id, role, code] of checks) {
     if (id == null) continue;
     const u = await db.query('SELECT id FROM users WHERE id = $1 AND company_id = $2 AND role = $3 AND active', [id, companyId, role]);
     if (!u.rows[0]) throw new HttpError(422, code, `No active ${role} with that id`);
   }
+}
+
+function setConductors(db, busId, conductorIds) {
+  return db.query(
+    `WITH gone AS (DELETE FROM bus_conductors WHERE bus_id = $1 AND user_id <> ALL($2::bigint[]))
+     INSERT INTO bus_conductors (bus_id, user_id) SELECT $1::bigint, unnest($2::bigint[]) ON CONFLICT DO NOTHING`,
+    [busId, conductorIds],
+  );
 }
 
 const BUS_COLUMNS = `id, registration, make, model, year_of_manufacture AS "yearOfManufacture", seat_count AS "seatCount",
@@ -35,20 +48,21 @@ function insertSeats(db, busId, grid) {
 }
 
 // Seats come either from a hand-drawn plan (seats: [{row, col}], numbered in reading order) or from a pattern and a count.
-export async function createBus(companyId, { registration, make = null, model = null, yearOfManufacture = null, seatCount, standingCapacity = 0, layout = DEFAULT_LAYOUT, seats = null, driverId = null, conductorId = null, routeId = null }) {
+export async function createBus(companyId, { registration, make = null, model = null, yearOfManufacture = null, seatCount, standingCapacity = 0, layout = DEFAULT_LAYOUT, seats = null, driverId = null, standbyDriverId = null, conductorIds = [], routeId = null }) {
   try {
     return await withTransaction(async (db) => {
-      await checkCrew(db, companyId, { driverId, conductorId });
+      await checkCrew(db, companyId, { driverId, standbyDriverId, conductorIds });
       await checkRoute(db, companyId, routeId);
       const grid = seats ? readingOrder(seats).map((s, i) => ({ seatNumber: i + 1, row: s.row, col: s.col })) : seatLayout(seatCount, layout);
       const { rows } = await db.query(
-        `INSERT INTO buses (company_id, registration, make, model, year_of_manufacture, seat_count, standing_capacity, layout, layout_columns, qr_token, driver_id, conductor_id, route_id)
+        `INSERT INTO buses (company_id, registration, make, model, year_of_manufacture, seat_count, standing_capacity, layout, layout_columns, qr_token, driver_id, standby_driver_id, route_id)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
-         RETURNING ${BUS_COLUMNS}, driver_id AS "driverId", conductor_id AS "conductorId"`,
+         RETURNING ${BUS_COLUMNS}, driver_id AS "driverId", standby_driver_id AS "standbyDriverId"`,
         [companyId, registration, make, model, yearOfManufacture, grid.length, standingCapacity, seats ? 'custom' : layout,
-          seats ? gridColumns(grid) : layoutColumns(layout), newToken(), driverId, conductorId, routeId],
+          seats ? gridColumns(grid) : layoutColumns(layout), newToken(), driverId, standbyDriverId, routeId],
       );
-      const bus = rows[0];
+      const bus = { ...rows[0], conductorIds };
+      await setConductors(db, bus.id, conductorIds);
       // QR tokens are opaque identifiers for the bus or a seat; they never encode a fare.
       await insertSeats(db, bus.id, grid);
       return bus;
@@ -63,13 +77,15 @@ export async function listBuses(companyId) {
   const { rows } = await pool.query(
     `SELECT b.id, b.registration, b.make, b.model, b.year_of_manufacture AS "yearOfManufacture", b.seat_count AS "seatCount",
             b.standing_capacity AS "standingCapacity", b.layout, b.active,
-            b.driver_id AS "driverId", d.full_name AS "driverName", b.conductor_id AS "conductorId", c.full_name AS "conductorName",
+            b.driver_id AS "driverId", d.full_name AS "driverName", b.standby_driver_id AS "standbyDriverId", sd.full_name AS "standbyDriverName",
+            COALESCE((SELECT json_agg(json_build_object('id', cu.id, 'fullName', cu.full_name) ORDER BY cu.full_name)
+                        FROM bus_conductors bc JOIN users cu ON cu.id = bc.user_id WHERE bc.bus_id = b.id), '[]') AS conductors,
             b.route_id AS "routeId", r.name AS "routeName",
             (SELECT count(*) FROM bus_faults f WHERE f.bus_id = b.id AND f.status <> 'resolved')::int AS "openFaults",
             EXISTS (SELECT 1 FROM bus_faults f WHERE f.bus_id = b.id AND f.status <> 'resolved' AND f.severity = 'out_of_service') AS "outOfService",
             CASE WHEN p.bus_id IS NULL THEN NULL
                  ELSE '/bus-photo/' || b.qr_token || '?v=' || extract(epoch FROM p.updated_at)::bigint END AS "photoUrl"
-       FROM buses b LEFT JOIN users d ON d.id = b.driver_id LEFT JOIN users c ON c.id = b.conductor_id
+       FROM buses b LEFT JOIN users d ON d.id = b.driver_id LEFT JOIN users sd ON sd.id = b.standby_driver_id
        LEFT JOIN bus_photos p ON p.bus_id = b.id
        LEFT JOIN routes r ON r.id = b.route_id
       WHERE b.company_id = $1 ORDER BY b.registration`,
@@ -94,12 +110,13 @@ export async function updateBusDetails(companyId, busId, { registration, make, m
 }
 
 // Null clears the assignment.
-export async function setBusCrew(companyId, busId, { driverId, conductorId }) {
+export async function setBusCrew(companyId, busId, { driverId, standbyDriverId, conductorIds }) {
   return withTransaction(async (db) => {
     const bus = await db.query('SELECT id FROM buses WHERE id = $1 AND company_id = $2 FOR UPDATE', [busId, companyId]);
     if (!bus.rows[0]) throw new HttpError(404, 'BUS_NOT_FOUND', 'Bus not found');
-    await checkCrew(db, companyId, { driverId, conductorId });
-    await db.query('UPDATE buses SET driver_id = $2, conductor_id = $3 WHERE id = $1', [busId, driverId, conductorId]);
+    await checkCrew(db, companyId, { driverId, standbyDriverId, conductorIds });
+    await db.query('UPDATE buses SET driver_id = $2, standby_driver_id = $3 WHERE id = $1', [busId, driverId, standbyDriverId]);
+    await setConductors(db, busId, conductorIds);
   });
 }
 

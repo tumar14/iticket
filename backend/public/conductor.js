@@ -470,6 +470,11 @@ async function afterLogin() {
 // Pre-selects the chosen bus's usual driver and route; the conductor can change the driver before starting.
 function useBusDriver() {
   const bus = startOptions?.buses.find((b) => b.id === Number($('bus').value));
+  // The bus's own drivers are labelled, so a conductor can pick the standby driver when the main one is away.
+  for (const opt of $('driver').options) {
+    const base = opt.dataset.name ?? (opt.dataset.name = opt.textContent);
+    opt.textContent = bus && Number(opt.value) === bus.driverId ? `${base} (main driver)` : bus && Number(opt.value) === bus.standbyDriverId ? `${base} (standby driver)` : base;
+  }
   $('driver').value = bus?.driverId ? String(bus.driverId) : '';
   if (bus?.routeId) $('route').value = String(bus.routeId);
 }

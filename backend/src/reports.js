@@ -158,10 +158,11 @@ export async function setupOptions(user) {
   const [buses, routes, active, drivers] = await Promise.all([
     // A conductor only sees buses with no assigned conductor, or assigned to them.
     pool.query(
-      `SELECT b.id, b.registration, b.driver_id AS "driverId", b.route_id AS "routeId",
+      `SELECT b.id, b.registration, b.driver_id AS "driverId", b.standby_driver_id AS "standbyDriverId", b.route_id AS "routeId",
               EXISTS (SELECT 1 FROM bus_faults f WHERE f.bus_id = b.id AND f.status <> 'resolved' AND f.severity = 'out_of_service') AS "outOfService"
          FROM buses b
-        WHERE b.company_id = $1 AND b.active AND ($2::text <> 'conductor' OR b.conductor_id IS NULL OR b.conductor_id = $3::bigint)
+        WHERE b.company_id = $1 AND b.active AND ($2::text <> 'conductor' OR NOT EXISTS (SELECT 1 FROM bus_conductors x WHERE x.bus_id = b.id)
+               OR EXISTS (SELECT 1 FROM bus_conductors x WHERE x.bus_id = b.id AND x.user_id = $3::bigint))
         ORDER BY b.registration`,
       [companyId, user.role, user.id],
     ),

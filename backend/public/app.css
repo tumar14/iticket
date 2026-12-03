@@ -100,6 +100,8 @@ details.table-view { margin-top:10px; } details.table-view summary { cursor:poin
 .confirm-delete { display:inline-flex; gap:6px; align-items:center; flex-wrap:wrap; } .confirm-delete button { width:auto; margin:0; min-height:34px; padding:2px 10px; font-size:.85rem; }
 button.danger-text { color:var(--bad); border-color:var(--bad); }
 .staff-table .confirm-delete { flex-wrap:wrap; max-width:260px; }
+.check-list { display:grid; gap:2px; max-height:180px; overflow:auto; padding:4px 2px; } .check-list .check { margin:2px 0; }
+.bus-pick { display:flex; gap:6px; flex-wrap:wrap; } .bus-pick select { min-width:130px; }
 /* Faults and fare table */
 .fault-item { border:1px solid var(--line); border-radius:8px; padding:10px; margin:8px 0; } .fault-item > p { margin:6px 0; }
 .fault-head { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }

@@ -261,7 +261,7 @@ export function createApp({ loginLimit = 10, publicLimit = 60, lostLimit = 10, r
       ? { seatCount: v.int(b.seatCount, 'seatCount', { min: 1, max: 100 }), layout: v.oneOf(b.layout ?? DEFAULT_LAYOUT, 'layout', LAYOUTS) }
       : { seats: seatPlan(b) };
     res.status(201).json(await buses.createBus(req.user.companyId, {
-      ...busDetails(b), ...plan, driverId: v.optionalId(b.driverId, 'driverId'), conductorId: v.optionalId(b.conductorId, 'conductorId'), routeId: v.optionalId(b.routeId, 'routeId'),
+      ...busDetails(b), ...plan, driverId: v.optionalId(b.driverId, 'driverId'), standbyDriverId: v.optionalId(b.standbyDriverId, 'standbyDriverId'), conductorIds: v.idList(b.conductorIds, 'conductorIds', { max: buses.MAX_CONDUCTORS }), routeId: v.optionalId(b.routeId, 'routeId'),
     }));
   });
   adm.put('/buses/:id', async (req, res) => {
@@ -293,7 +293,8 @@ export function createApp({ loginLimit = 10, publicLimit = 60, lostLimit = 10, r
     const b = v.body(req);
     await buses.setBusCrew(req.user.companyId, v.id(req.params.id, 'id'), {
       driverId: v.optionalId(b.driverId, 'driverId'),
-      conductorId: v.optionalId(b.conductorId, 'conductorId'),
+      standbyDriverId: v.optionalId(b.standbyDriverId, 'standbyDriverId'),
+      conductorIds: v.idList(b.conductorIds, 'conductorIds', { max: buses.MAX_CONDUCTORS }),
     });
     res.status(204).end();
   });
@@ -478,7 +479,9 @@ export function createApp({ loginLimit = 10, publicLimit = 60, lostLimit = 10, r
     res.status(204).end();
   });
   adm.put('/staff/:id/bus', async (req, res) => {
-    await staff.setStaffBus(req.user.companyId, v.id(req.params.id, 'id'), v.optionalId(v.body(req).busId, 'busId'));
+    const b = v.body(req);
+    if (b.standby != null && typeof b.standby !== 'boolean') throw new HttpError(400, 'BAD_INPUT', 'standby: must be true or false');
+    await staff.setStaffBus(req.user.companyId, v.id(req.params.id, 'id'), v.optionalId(b.busId, 'busId'), { standby: b.standby === true });
     res.status(204).end();
   });
   adm.put('/staff/:id/active', async (req, res) => {
