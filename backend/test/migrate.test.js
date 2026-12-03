@@ -35,7 +35,7 @@ test('unwrap requires the BEGIN/COMMIT wrapper', () => {
 
 test('real migrations apply once, in order, and a second run does nothing', { skip }, async () => {
   const first = await migrate(db);
-  assert.deepEqual(first, ['001_init.sql', '002_auth.sql', '003_session_expiry_index.sql', '004_bus_crew.sql', '005_seat_layout.sql']);
+  assert.deepEqual(first, ['001_init.sql', '002_auth.sql', '003_session_expiry_index.sql', '004_bus_crew.sql', '005_seat_layout.sql', '006_incidents_lost_property.sql']);
   assert.deepEqual(await migrate(db), []);
   const { rows } = await db.query('SELECT name FROM schema_migrations ORDER BY name');
   assert.deepEqual(rows.map((r) => r.name), first);

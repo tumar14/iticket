@@ -1,0 +1,31 @@
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Report lost property</title>
+<link rel="stylesheet" href="/app.css">
+<main>
+  <h1 id="title">Lost something?</h1>
+  <div id="msg" class="msg hidden" role="status"></div>
+
+  <form id="form" class="card hidden">
+    <p class="muted">Tell us what you lost and how to reach you. The bus company will contact you if the item is found.</p>
+    <label for="item">What did you lose?</label>
+    <textarea id="item" maxlength="500" rows="3" required></textarea>
+    <label for="date">Which day did you travel?</label>
+    <input id="date" type="date" required>
+    <label for="time">About what time? (optional)</label>
+    <input id="time" maxlength="40" placeholder="for example, around 10:30">
+    <label for="seat">Your seat number, if you remember (optional)</label>
+    <input id="seat" type="number" min="1" max="200" inputmode="numeric">
+    <label for="name">Your name</label>
+    <input id="name" maxlength="100" autocomplete="name">
+    <label for="phone">Phone number</label>
+    <input id="phone" maxlength="30" type="tel" autocomplete="tel">
+    <label for="email">Email (optional if you gave a phone number)</label>
+    <input id="email" maxlength="200" type="email" autocomplete="email">
+    <p class="muted">Your contact details are used only to contact you about this item and are seen only by the bus company.</p>
+    <button id="send" type="submit">Send report</button>
+  </form>
+
+  <section id="done" class="card hidden"></section>
+</main>
+<script src="/lost.js"></script>

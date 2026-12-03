@@ -58,6 +58,17 @@ export function optionalDate(value, field) {
   return d;
 }
 
+// A calendar date (YYYY-MM-DD), not in the future and not older than maxDaysAgo.
+export function pastDate(value, field, maxDaysAgo = 90) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) throw bad(field, 'must be a date like 2026-12-03');
+  const d = new Date(`${value}T00:00:00Z`);
+  if (Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== value) throw bad(field, 'is not a real date');
+  const now = Date.now();
+  if (d.getTime() > now + 86_400_000) throw bad(field, 'cannot be in the future');
+  if (d.getTime() < now - maxDaysAgo * 86_400_000) throw bad(field, `cannot be more than ${maxDaysAgo} days ago`);
+  return value;
+}
+
 export function password(value, field) {
   if (typeof value !== 'string' || value.length < 10 || value.length > 200) throw bad(field, 'must be 10 to 200 characters');
   return value;

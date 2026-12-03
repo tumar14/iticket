@@ -47,3 +47,5 @@ main.wide { max-width:960px; }
 .scan-video { width:100%; max-height:260px; background:#000; border-radius:8px; margin-top:8px; object-fit:cover; }
 .result { margin-top:10px; padding:12px; border-radius:8px; border:2px solid var(--line); } .result.ok { background:var(--ok-bg); border-color:var(--brand); } .result.bad { background:var(--warn-bg); border-color:var(--bad); }
 .result h3 { margin:0 0 6px; }
+.card.urgent { border-color:var(--bad); border-width:2px; } textarea { font:inherit; width:100%; padding:8px 10px; border-radius:8px; border:1px solid var(--line); background:var(--card); color:var(--ink); }
+label.check { display:flex; align-items:center; gap:8px; color:var(--ink); } label.check input { width:auto; min-height:0; margin:0; }

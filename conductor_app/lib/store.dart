@@ -262,6 +262,32 @@ class ConductorStore extends ChangeNotifier {
     await _save();
   }
 
+  /// Saves an incident report on the phone and sends it when there is a connection.
+  void reportIncident({required String kind, required String description, bool includePosition = true}) {
+    final text = description.trim();
+    if (text.isEmpty) throw const ActionException('Please describe what happened');
+    final id = _uuid.v4();
+    final p = _lastPoint;
+    final fresh = includePosition && p != null && _now().difference(p.recordedAt).inMinutes < 15;
+    _enqueue(PendingOp(type: 'incident', key: id, body: {
+      'kind': kind,
+      'description': text,
+      'clientIncidentId': id,
+      if (fresh) 'latitude': p.latitude,
+      if (fresh) 'longitude': p.longitude,
+    }));
+  }
+
+  /// Saves a found-item note (something left on the bus) and sends it when there is a connection.
+  void logFoundItem({required String description, int? seatNumber}) {
+    final text = description.trim();
+    if (text.isEmpty) throw const ActionException('Please say what was found');
+    final id = _uuid.v4();
+    _enqueue(PendingOp(type: 'found', key: id, body: {'itemDescription': text, 'clientItemId': id, 'seatNumber': ?seatNumber}));
+  }
+
+  int get pendingReports => trip?.queue.where((o) => o.type == 'incident' || o.type == 'found').length ?? 0;
+
   int get pendingPayments => trip?.queue.where((o) => o.type == 'payment').length ?? 0;
 
   void dismissRejection(int index) {
@@ -319,13 +345,17 @@ class ConductorStore extends ChangeNotifier {
       while (t.queue.isNotEmpty) {
         final op = t.queue.first;
         final ticket = t.byKey(op.key);
-        if (op.type != 'ticket' && ticket?.id == null) {
+        // Incident reports and found items are not tied to a ticket.
+        final standalone = op.type == 'incident' || op.type == 'found';
+        if (!standalone && op.type != 'ticket' && ticket?.id == null) {
           t.rejected.add('${op.type} for a ticket that was not accepted was dropped');
           t.queue.removeAt(0);
           continue;
         }
         try {
-          if (op.type == 'ticket') {
+          if (standalone) {
+            await _api.post('/trips/${t.id}/${op.type == 'incident' ? 'incidents' : 'found-items'}', op.body);
+          } else if (op.type == 'ticket') {
             final res = await _api.post('/trips/${t.id}/tickets', op.body);
             ticket!.applyServer(res);
           } else {
@@ -334,9 +364,11 @@ class ConductorStore extends ChangeNotifier {
           }
         } on RejectedException catch (e) {
           if (e.status == 401) rethrow;
-          final label = ticket == null
-              ? op.type
-              : '${ticket.seatNumber != null ? 'Seat ${ticket.seatNumber}' : 'Standing'} ${t.pack.stopName(ticket.boardStopId)} to ${t.pack.stopName(ticket.alightStopId)}';
+          final label = standalone
+              ? (op.type == 'incident' ? 'Incident report' : 'Found item')
+              : ticket == null
+                  ? op.type
+                  : '${ticket.seatNumber != null ? 'Seat ${ticket.seatNumber}' : 'Standing'} ${t.pack.stopName(ticket.boardStopId)} to ${t.pack.stopName(ticket.alightStopId)}';
           t.rejected.add('$label: ${e.message}');
           if (op.type == 'ticket' && ticket != null) ticket.status = 'cancelled';
         }
@@ -378,7 +410,10 @@ class ConductorStore extends ChangeNotifier {
 
   // ---------- GPS ----------
 
+  GpsPoint? _lastPoint;
+
   void recordLocation(GpsPoint p) {
+    _lastPoint = p;
     final t = trip;
     if (t == null || p.recordedAt.difference(_lastGps).inSeconds < 20) return;
     _lastGps = p.recordedAt;

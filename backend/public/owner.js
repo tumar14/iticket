@@ -107,7 +107,8 @@ function show() {
   $('to').value ||= to.toISOString().slice(0, 10);
   $('from').value ||= new Date(to - 29 * 86400000).toISOString().slice(0, 10);
   Promise.all([loadMap(), loadFleet(), loadPayments(), loadReport()]).catch((e) => say(e.message, 'err'));
-  timer = setInterval(() => { loadFleet().catch(() => {}); loadMap().catch(() => {}); }, 15000);
+  refreshCounts().catch(() => {});
+  timer = setInterval(() => { loadFleet().catch(() => {}); loadMap().catch(() => {}); refreshCounts().catch(() => {}); }, 15000);
 }
 
 function signOut() {
@@ -133,14 +134,29 @@ $('logoutBtn').addEventListener('click', async () => { try { await api('POST', '
 
 show();
 
+// Open incidents and lost-property reports waiting for the owner: shown on the tab and in the page title.
+// A new incident since the last check raises a notice, so the owner sees it without opening the Reports tab.
+let lastIncidentCount = null;
+async function refreshCounts() {
+  const c = await api('GET', '/admin/inbox-counts');
+  const total = c.incidents + c.lostProperty;
+  $('tabReports').textContent = total ? `Reports (${total})` : 'Reports';
+  document.title = total ? `(${total}) iTicket Owner` : 'iTicket Owner Dashboard';
+  if (lastIncidentCount != null && c.incidents > lastIncidentCount) say('A new incident has been reported. Open the Reports tab.', 'err');
+  lastIncidentCount = c.incidents;
+}
+
 function openTab(name) {
-  $('overview').classList.toggle('hidden', name !== 'overview');
-  $('setup').classList.toggle('hidden', name !== 'setup');
-  $('tabOverview').classList.toggle('active', name === 'overview');
-  $('tabSetup').classList.toggle('active', name === 'setup');
+  for (const n of ['overview', 'reports', 'setup']) {
+    $(n).classList.toggle('hidden', name !== n);
+    $(`tab${n[0].toUpperCase()}${n.slice(1)}`).classList.toggle('active', name === n);
+  }
   say('');
   if (name === 'setup') Setup.show({ api, h, say, money }, $('setup'));
+  else if (name === 'reports') InboxUi.show({ api, h, say, refreshCounts }, $('reports'));
   else Promise.all([loadMap(), loadFleet(), loadPayments(), loadReport()]).catch((e) => say(e.message, 'err'));
+  refreshCounts().catch(() => {});
 }
 $('tabOverview').addEventListener('click', () => openTab('overview'));
+$('tabReports').addEventListener('click', () => openTab('reports'));
 $('tabSetup').addEventListener('click', () => openTab('setup'));

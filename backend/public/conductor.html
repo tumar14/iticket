@@ -54,6 +54,32 @@
       <video id="ckVideo" class="scan-video hidden" playsinline muted></video>
       <div id="ckResult"></div>
     </div>
+    <div class="card" id="reportCard">
+      <h2>Report</h2>
+      <div class="row">
+        <button id="repIncidentBtn" class="secondary" type="button">Report an incident</button>
+        <button id="repFoundBtn" class="secondary" type="button">Log a found item</button>
+      </div>
+      <p id="repPending" class="muted"></p>
+      <form id="incidentForm" class="hidden">
+        <label for="incKind">What happened?</label>
+        <select id="incKind">
+          <option value="breakdown">Breakdown</option><option value="accident">Accident</option><option value="security">Security incident</option>
+          <option value="route_disruption">Route disruption</option><option value="passenger_emergency">Passenger emergency</option><option value="other">Something else</option>
+        </select>
+        <label for="incText">Details</label>
+        <textarea id="incText" rows="3" maxlength="1000" required></textarea>
+        <label class="check"><input id="incPos" type="checkbox" checked> Include the bus's last known position</label>
+        <div class="row"><button type="submit">Send report</button><button id="incCancel" class="secondary" type="button">Cancel</button></div>
+      </form>
+      <form id="foundForm" class="hidden">
+        <label for="fndText">What was found?</label>
+        <input id="fndText" maxlength="500" required>
+        <label for="fndSeat">Seat number (optional)</label>
+        <input id="fndSeat" type="number" min="1" max="200" inputmode="numeric">
+        <div class="row"><button type="submit">Save</button><button id="fndCancel" class="secondary" type="button">Cancel</button></div>
+      </form>
+    </div>
     <div class="card">
       <h2>Payments</h2>
       <div id="payList"></div>

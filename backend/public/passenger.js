@@ -48,6 +48,7 @@ function showTicket(t) {
     line('Fare', money(t.fareCents)),
     line('Payment', t.paid ? 'Paid' : `Pay the conductor ${money(t.dueCents)}`),
     Object.assign(document.createElement('p'), { className: 'muted', textContent: 'Show this screen to the conductor.' }),
+    Object.assign(document.createElement('a'), { href: `/lost/${encodeURIComponent(info.busToken)}`, textContent: 'Lost something on this bus later? Report it here.' }),
   );
   box.classList.remove('hidden');
   $('form').classList.add('hidden');

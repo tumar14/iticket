@@ -92,6 +92,7 @@ function showTicket(t) {
     row('Bus', map.bus.registration), row('Seat', String(t.seatNumber)), row('Journey', `${t.boardStop} to ${t.alightStop}`),
     row('Fare', money(t.fareCents)), row('Payment', t.paid ? 'Paid' : `Pay the conductor ${money(t.dueCents)}`),
     Object.assign(document.createElement('p'), { className: 'muted', textContent: 'Show this screen to the conductor.' }),
+    Object.assign(document.createElement('a'), { href: `/lost/${encodeURIComponent(token)}`, textContent: 'Lost something on this bus later? Report it here.' }),
   );
   $('ticket').classList.remove('hidden');
   $('trip').classList.add('hidden');

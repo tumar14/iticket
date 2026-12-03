@@ -5,6 +5,7 @@ import { errorHandler, HttpError } from './errors.js';
 import { rateLimit } from './ratelimit.js';
 import { publicBaseUrl, seatQrSvg } from './qr.js';
 import * as admin from './admin.js';
+import * as inbox from './inbox.js';
 import * as reports from './reports.js';
 import { PERIOD_NAMES } from './reports.js';
 import { DEFAULT_LAYOUT, LAYOUTS } from './layout.js';
@@ -26,7 +27,7 @@ export function parseTileUrl(value) {
   return { url: value, origin: u.origin };
 }
 
-export function createApp({ loginLimit = 10, publicLimit = 60 } = {}) {
+export function createApp({ loginLimit = 10, publicLimit = 60, lostLimit = 10 } = {}) {
   const mapTiles = parseTileUrl(process.env.MAP_TILE_URL);
   const app = express();
   app.disable('x-powered-by');
@@ -45,6 +46,7 @@ export function createApp({ loginLimit = 10, publicLimit = 60 } = {}) {
   const page = (file) => (_req, res) => res.sendFile(file, { root: pages });
   app.get('/s/:token', page('passenger.html'));
   app.get('/b/:token', page('bus.html'));
+  app.get('/lost/:token', page('lost.html'));
   app.get('/conductor', page('conductor.html'));
   app.get('/owner', page('owner.html'));
   // Browser build of the QR generator, served from our own origin so passengers' phones draw ticket codes locally.
@@ -117,6 +119,39 @@ export function createApp({ loginLimit = 10, publicLimit = 60 } = {}) {
 
   app.get('/trips/:id/payments', requireAuth(...STAFF), async (req, res) => {
     res.json(await svc.tripPayments({ companyId: req.user.companyId, tripId: v.id(req.params.id, 'id') }));
+  });
+
+  app.post('/trips/:id/incidents', requireAuth(...STAFF), async (req, res) => {
+    const b = v.body(req);
+    const hasPos = b.latitude != null || b.longitude != null;
+    const { incident, created } = await inbox.createIncident({
+      companyId: req.user.companyId,
+      tripId: v.id(req.params.id, 'id'),
+      userId: req.user.id,
+      kind: v.oneOf(b.kind, 'kind', inbox.INCIDENT_KINDS),
+      description: v.text(b.description, 'description', { required: true, max: 1000 }),
+      latitude: hasPos ? v.number(b.latitude, 'latitude', { min: -90, max: 90 }) : null,
+      longitude: hasPos ? v.number(b.longitude, 'longitude', { min: -180, max: 180 }) : null,
+      clientIncidentId: v.uuid(b.clientIncidentId, 'clientIncidentId'),
+    });
+    res.status(created ? 201 : 200).json(incident);
+  });
+
+  app.post('/trips/:id/found-items', requireAuth(...STAFF), async (req, res) => {
+    const b = v.body(req);
+    const { item, created } = await inbox.createFoundItem({
+      companyId: req.user.companyId,
+      tripId: v.id(req.params.id, 'id'),
+      userId: req.user.id,
+      itemDescription: v.text(b.itemDescription, 'itemDescription', { required: true, max: 500 }),
+      seatNumber: b.seatNumber == null ? null : v.int(b.seatNumber, 'seatNumber', { min: 1, max: 200 }),
+      clientItemId: v.uuid(b.clientItemId, 'clientItemId'),
+    });
+    res.status(created ? 201 : 200).json(item);
+  });
+
+  app.get('/trips/:id/lost-property', requireAuth(...STAFF), async (req, res) => {
+    res.json(await inbox.tripLostProperty(req.user.companyId, v.id(req.params.id, 'id')));
   });
 
   app.post('/trips/:id/complete', requireAuth(...STAFF), async (req, res) => {
@@ -272,6 +307,26 @@ export function createApp({ loginLimit = 10, publicLimit = 60 } = {}) {
     res.json(await reports.revenueReport(req.user.companyId, from, to, period));
   });
 
+  const statusFilter = (req, allowed) => (req.query.status == null ? null : v.oneOf(req.query.status, 'status', allowed));
+  adm.get('/inbox-counts', async (req, res) => {
+    const c = await inbox.inboxCounts(req.user.companyId);
+    res.json({ incidents: Number(c.incidents), lostProperty: Number(c.lostProperty) });
+  });
+  adm.get('/incidents', async (req, res) => res.json(await inbox.listIncidents(req.user.companyId, statusFilter(req, [...inbox.INCIDENT_STATUSES, 'active']))));
+  adm.put('/incidents/:id', async (req, res) => {
+    const b = v.body(req);
+    res.json(await inbox.updateIncident(req.user.companyId, v.id(req.params.id, 'id'), {
+      status: v.oneOf(b.status, 'status', inbox.INCIDENT_STATUSES), note: v.text(b.note, 'note', { max: 1000 }),
+    }));
+  });
+  adm.get('/lost-property', async (req, res) => res.json(await inbox.listLostProperty(req.user.companyId, statusFilter(req, [...inbox.LOST_STATUSES, 'active']))));
+  adm.put('/lost-property/:id', async (req, res) => {
+    const b = v.body(req);
+    res.json(await inbox.updateLostProperty(req.user.companyId, v.id(req.params.id, 'id'), {
+      status: v.oneOf(b.status, 'status', inbox.LOST_STATUSES), note: v.text(b.note, 'note', { max: 1000 }),
+    }));
+  });
+
   adm.get('/payments', async (req, res) => {
     const to = v.optionalDate(req.query.to, 'to') ?? new Date();
     const from = v.optionalDate(req.query.from, 'from') ?? new Date(to.getTime() - 7 * 86_400_000);
@@ -340,6 +395,27 @@ export function createApp({ loginLimit = 10, publicLimit = 60 } = {}) {
     res.status(created ? 201 : 200).json(ticket);
   });
   const busToken = (req) => v.text(req.params.token, 'token', { required: true, max: 64 });
+
+  // Passengers report lost property after leaving the bus, so this works whether or not a trip is running.
+  pub.get('/lost/:token', async (req, res) => {
+    res.json({ registration: (await inbox.busByToken(busToken(req))).registration });
+  });
+  pub.post('/lost/:token', rateLimit(lostLimit, 3_600_000), async (req, res) => {
+    const b = v.body(req);
+    const contactPhone = v.text(b.contactPhone, 'contactPhone', { max: 30 });
+    const contactEmail = v.optionalEmail(b.contactEmail, 'contactEmail');
+    if (!contactPhone && !contactEmail) throw new HttpError(400, 'BAD_INPUT', 'contact: give a phone number or an email address so we can reach you');
+    const result = await inbox.createLostReport(busToken(req), {
+      itemDescription: v.text(b.itemDescription, 'itemDescription', { required: true, max: 500 }),
+      journeyDate: v.pastDate(b.journeyDate, 'journeyDate'),
+      approxTime: v.text(b.approxTime, 'approxTime', { max: 40 }),
+      seatNumber: b.seatNumber == null || b.seatNumber === '' ? null : v.int(b.seatNumber, 'seatNumber', { min: 1, max: 200 }),
+      contactName: v.text(b.contactName, 'contactName', { max: 100 }),
+      contactPhone,
+      contactEmail,
+    });
+    res.status(201).json(result);
+  });
   pub.get('/buses/:token', async (req, res) => res.json(await svc.busSeatMap(busToken(req))));
   pub.get('/buses/:token/availability', async (req, res) => {
     res.json(await svc.busAvailability(busToken(req), v.id(req.query.board, 'board'), v.id(req.query.alight, 'alight')));

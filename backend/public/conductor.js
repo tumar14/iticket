@@ -138,6 +138,8 @@ const OP_PATH = {
   payment: (id) => ['POST', `/tickets/${id}/payments`],
   alight: (id) => ['POST', `/tickets/${id}/alight`],
   cancel: (id) => ['POST', `/tickets/${id}/cancel`],
+  incident: () => ['POST', `/trips/${state.trip.id}/incidents`],
+  found: () => ['POST', `/trips/${state.trip.id}/found-items`],
 };
 
 async function sync() {
@@ -148,7 +150,9 @@ async function sync() {
     while (trip.queue.length) {
       const op = trip.queue[0];
       const t = trip.tickets.find((x) => x.key === op.key);
-      if (op.type !== 'ticket' && !t?.id) {
+      // Incident reports and found items are not tied to a ticket.
+      const standalone = op.type === 'incident' || op.type === 'found';
+      if (!standalone && op.type !== 'ticket' && !t?.id) {
         trip.rejected.push({ text: `${op.type} for a ticket that was not accepted was dropped`, at: Date.now() });
         trip.queue.shift();
         continue;
@@ -160,7 +164,8 @@ async function sync() {
         else if (op.type === 'payment') t.paidCents = res.ticket.paidCents;
       } catch (err) {
         if (!(err instanceof Rejected) || err.status === 401) throw err;
-        const label = t ? `${t.seatNumber ? `Seat ${t.seatNumber}` : 'Standing'} ${stopName(t.boardStopId)} to ${stopName(t.alightStopId)}` : op.type;
+        const label = standalone ? (op.type === 'incident' ? 'Incident report' : 'Found item')
+          : t ? `${t.seatNumber ? `Seat ${t.seatNumber}` : 'Standing'} ${stopName(t.boardStopId)} to ${stopName(t.alightStopId)}` : op.type;
         trip.rejected.push({ text: `${label}: ${err.message}`, at: Date.now() });
         if (op.type === 'ticket' && t) t.status = 'cancelled';
       }
@@ -206,6 +211,7 @@ function startGps() {
       recordedAt: new Date(pos.timestamp).toISOString(), latitude: pos.coords.latitude, longitude: pos.coords.longitude,
       speedKmh: pos.coords.speed != null ? Math.max(0, pos.coords.speed * 3.6) : undefined,
     });
+    state.lastPos = { latitude: pos.coords.latitude, longitude: pos.coords.longitude, at: Date.now() };
     state.trip.gps = state.trip.gps.slice(-1000);
     save();
   }, () => {}, { enableHighAccuracy: true, maximumAge: 10000 });
@@ -287,6 +293,7 @@ function render() {
 
   $('tickets').replaceChildren(...(onBoard.length ? onBoard.map(ticketRow) : [h('p', { class: 'muted' }, 'Nobody on board yet.')]));
   renderPayments();
+  renderReportPending();
 }
 
 function ticketRow(t) {
@@ -442,6 +449,45 @@ $('logoutBtn').addEventListener('click', async () => {
   state.user = null;
   save();
   render();
+});
+
+// ---------- incident and found-item reports (saved on the phone, sent when there is signal) ----------
+
+function renderReportPending() {
+  if (!state.trip) return;
+  const n = state.trip.queue.filter((o) => o.type === 'incident' || o.type === 'found').length;
+  $('repPending').textContent = n ? `${n} report(s) saved on this phone, waiting to be sent.` : '';
+}
+
+function closeReportForms() {
+  $('incidentForm').classList.add('hidden');
+  $('foundForm').classList.add('hidden');
+}
+
+$('repIncidentBtn').addEventListener('click', () => { closeReportForms(); $('incidentForm').classList.remove('hidden'); $('incText').focus(); });
+$('repFoundBtn').addEventListener('click', () => { closeReportForms(); $('foundForm').classList.remove('hidden'); $('fndText').focus(); });
+$('incCancel').addEventListener('click', closeReportForms);
+$('fndCancel').addEventListener('click', closeReportForms);
+
+$('incidentForm').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const body = { kind: $('incKind').value, description: $('incText').value.trim(), clientIncidentId: uuid() };
+  const pos = state.lastPos;
+  if ($('incPos').checked && pos && Date.now() - pos.at < 15 * 60_000) { body.latitude = pos.latitude; body.longitude = pos.longitude; }
+  enqueue({ type: 'incident', key: body.clientIncidentId, body });
+  $('incidentForm').reset();
+  closeReportForms();
+  say('Incident report saved. It is sent as soon as there is a connection.', 'ok');
+});
+
+$('foundForm').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const body = { itemDescription: $('fndText').value.trim(), clientItemId: uuid() };
+  if ($('fndSeat').value) body.seatNumber = Number($('fndSeat').value);
+  enqueue({ type: 'found', key: body.clientItemId, body });
+  $('foundForm').reset();
+  closeReportForms();
+  say('Found item saved. It is sent as soon as there is a connection.', 'ok');
 });
 
 // ---------- check a ticket ----------
