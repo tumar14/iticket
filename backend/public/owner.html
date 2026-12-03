@@ -17,10 +17,13 @@
       <button id="tabSetup" class="tab" type="button">Setup</button>
     </nav>
     <div id="overview">
-      <div class="card"><h2>Fleet</h2><div class="scroll" id="fleet"></div><p class="muted">Updates every 30 seconds.</p></div>
+      <div class="card"><h2>Live map</h2><div id="map"></div></div>
+      <div class="card"><h2>Fleet</h2><div class="scroll" id="fleet"></div><p class="muted">Updates every 15 seconds.</p></div>
       <form id="rangeForm" class="card">
         <h2>Revenue</h2>
         <div class="row"><div><label for="from">From</label><input id="from" type="date"></div><div><label for="to">To</label><input id="to" type="date"></div></div>
+        <label for="period">Group the totals by</label>
+        <select id="period"><option value="day">Day</option><option value="week">Week (starting Monday)</option><option value="month">Month</option></select>
         <button type="submit">Show report</button>
       </form>
       <div id="report"></div>
@@ -28,5 +31,6 @@
     <div id="setup" class="hidden"></div>
   </div>
 </main>
+<script src="/map.js"></script>
 <script src="/setup.js"></script>
 <script src="/owner.js"></script>

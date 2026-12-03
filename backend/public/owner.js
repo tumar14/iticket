@@ -57,10 +57,17 @@ async function loadFleet() {
   ));
 }
 
+let mapMounted = false;
+async function loadMap() {
+  if (!mapMounted) { FleetMap.mount($('map')); mapMounted = true; }
+  FleetMap.update(await api('GET', '/admin/map'));
+}
+
 async function loadReport() {
   const q = new URLSearchParams();
   if ($('from').value) q.set('from', new Date(`${$('from').value}T00:00:00`).toISOString());
   if ($('to').value) q.set('to', new Date(`${$('to').value}T23:59:59`).toISOString());
+  q.set('period', $('period').value);
   const r = await api('GET', `/admin/reports/revenue?${q}`);
   const rows = (list) => list.map((x) => [x.name, String(x.tickets), money(x.expectedCents), money(x.collectedCents), money(x.outstandingCents)]);
   const heads = (first) => [first, 'Tickets', 'Expected', 'Collected', 'Outstanding'];
@@ -71,7 +78,7 @@ async function loadReport() {
       h('p', {}, `${r.totals.tickets} tickets (${r.totals.paidTickets} paid). Expected ${money(r.totals.expectedCents)}, collected ${money(r.totals.collectedCents)}, outstanding ${money(r.totals.outstandingCents)}.`),
       h('p', { className: 'muted' }, `Collected by method: ${methods}`)),
     section('By bus', 'Bus', r.byBus), section('By route', 'Route', r.byRoute),
-    section('By conductor', 'Conductor', r.byConductor), section('By day', 'Day', r.byDay),
+    section('By conductor', 'Conductor', r.byConductor), section(`By ${r.period}`, { day: 'Day', week: 'Week starting', month: 'Month' }[r.period], r.byPeriod),
   );
 }
 
@@ -84,8 +91,8 @@ function show() {
   const to = new Date();
   $('to').value ||= to.toISOString().slice(0, 10);
   $('from').value ||= new Date(to - 29 * 86400000).toISOString().slice(0, 10);
-  Promise.all([loadFleet(), loadReport()]).catch((e) => say(e.message, 'err'));
-  timer = setInterval(() => loadFleet().catch(() => {}), 30000);
+  Promise.all([loadMap(), loadFleet(), loadReport()]).catch((e) => say(e.message, 'err'));
+  timer = setInterval(() => { loadFleet().catch(() => {}); loadMap().catch(() => {}); }, 15000);
 }
 
 function signOut() {
@@ -118,7 +125,7 @@ function openTab(name) {
   $('tabSetup').classList.toggle('active', name === 'setup');
   say('');
   if (name === 'setup') Setup.show({ api, h, say, money }, $('setup'));
-  else Promise.all([loadFleet(), loadReport()]).catch((e) => say(e.message, 'err'));
+  else Promise.all([loadMap(), loadFleet(), loadReport()]).catch((e) => say(e.message, 'err'));
 }
 $('tabOverview').addEventListener('click', () => openTab('overview'));
 $('tabSetup').addEventListener('click', () => openTab('setup'));

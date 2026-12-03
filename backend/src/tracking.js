@@ -62,7 +62,7 @@ export async function destinationAlerts({ companyId, tripId }) {
 
 export async function fleetOverview(companyId) {
   const { rows } = await pool.query(
-    `SELECT b.id AS "busId", b.registration, t.id AS "tripId", r.name AS "route", t.direction,
+    `SELECT b.id AS "busId", b.registration, t.id AS "tripId", t.route_id AS "routeId", r.name AS "route", t.direction,
             d.full_name AS "driver", c.full_name AS "conductor",
             (SELECT count(*) FROM tickets k WHERE k.trip_id = t.id AND k.status = 'issued') AS "onBoard",
             g.recorded_at AS "recordedAt", g.latitude::float AS latitude, g.longitude::float AS longitude, g.speed_kmh::float AS "speedKmh"
@@ -79,4 +79,40 @@ export async function fleetOverview(companyId) {
     const last = recordedAt ? { recordedAt, latitude, longitude, speedKmh } : null;
     return { ...bus, status: bus.tripId ? busStatus(last) : 'idle', lastLocation: last };
   });
+}
+
+const TRAIL_POINTS = 40;
+
+// Everything the owner's live map draws: buses that are running or have a position, their recent trail,
+// and the stops of the routes they are on (only stops that have coordinates).
+export async function mapOverview(companyId) {
+  const fleet = (await fleetOverview(companyId)).filter((b) => b.tripId);
+  const tripIds = fleet.map((b) => b.tripId);
+  const routeIds = [...new Set(fleet.map((b) => b.routeId))];
+  if (tripIds.length === 0) return { buses: [], routes: {} };
+
+  const [trails, stops] = await Promise.all([
+    pool.query(
+      `SELECT trip_id AS "tripId", latitude::float AS lat, longitude::float AS lng
+         FROM (SELECT g.*, row_number() OVER (PARTITION BY trip_id ORDER BY recorded_at DESC) AS rn
+                 FROM gps_locations g WHERE trip_id = ANY($1::bigint[])) t
+        WHERE rn <= $2 ORDER BY trip_id, recorded_at`,
+      [tripIds, TRAIL_POINTS],
+    ),
+    pool.query(
+      `SELECT rs.route_id AS "routeId", s.name, s.latitude::float AS lat, s.longitude::float AS lng
+         FROM route_stops rs JOIN stops s ON s.id = rs.stop_id
+        WHERE rs.route_id = ANY($1::bigint[]) AND s.latitude IS NOT NULL AND s.longitude IS NOT NULL
+        ORDER BY rs.route_id, rs.sequence`,
+      [routeIds],
+    ),
+  ]);
+
+  const routes = {};
+  for (const r of fleet) routes[r.routeId] ??= { name: r.route, stops: [] };
+  for (const s of stops.rows) routes[s.routeId].stops.push({ name: s.name, lat: s.lat, lng: s.lng });
+  return {
+    buses: fleet.map((b) => ({ ...b, trail: trails.rows.filter((t) => t.tripId === b.tripId).map((t) => ({ lat: t.lat, lng: t.lng })) })),
+    routes,
+  };
 }

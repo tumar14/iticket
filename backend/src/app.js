@@ -6,6 +6,7 @@ import { rateLimit } from './ratelimit.js';
 import { publicBaseUrl, seatQrSvg } from './qr.js';
 import * as admin from './admin.js';
 import * as reports from './reports.js';
+import { PERIOD_NAMES } from './reports.js';
 import * as svc from './service.js';
 import * as tracking from './tracking.js';
 import * as v from './validate.js';
@@ -13,13 +14,25 @@ import * as v from './validate.js';
 const STAFF = ['conductor', 'owner', 'admin'];
 const PAYMENT_METHODS = ['cash', 'mobile_money', 'card', 'wallet'];
 
+// Optional street-map tiles for the owner map, e.g. https://tiles.example.com/{z}/{x}/{y}.png. Unset = routes and buses only.
+export function parseTileUrl(value) {
+  if (!value) return { url: null, origin: null };
+  let u;
+  try { u = new URL(value.replace('{z}', '0').replace('{x}', '0').replace('{y}', '0')); } catch { throw new Error('MAP_TILE_URL is not a valid URL'); }
+  if (u.protocol !== 'https:' || !/\{z\}/.test(value) || !/\{x\}/.test(value) || !/\{y\}/.test(value)) {
+    throw new Error('MAP_TILE_URL must be an https URL containing {z}, {x} and {y}');
+  }
+  return { url: value, origin: u.origin };
+}
+
 export function createApp({ loginLimit = 10, publicLimit = 60 } = {}) {
+  const mapTiles = parseTileUrl(process.env.MAP_TILE_URL);
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', process.env.TRUST_PROXY === '1');
   app.use((_req, res, next) => {
     res.set({
-      'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+      'Content-Security-Policy': `default-src 'self'; img-src 'self' data:${mapTiles.origin ? ` ${mapTiles.origin}` : ''}; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`,
       'X-Content-Type-Options': 'nosniff',
       'Referrer-Policy': 'no-referrer',
     });
@@ -239,7 +252,12 @@ export function createApp({ loginLimit = 10, publicLimit = 60 } = {}) {
   adm.get('/reports/revenue', async (req, res) => {
     const to = v.optionalDate(req.query.to, 'to') ?? new Date();
     const from = v.optionalDate(req.query.from, 'from') ?? new Date(to.getTime() - 30 * 86_400_000);
-    res.json(await reports.revenueReport(req.user.companyId, from, to));
+    const period = v.oneOf(req.query.period ?? 'day', 'period', PERIOD_NAMES);
+    res.json(await reports.revenueReport(req.user.companyId, from, to, period));
+  });
+
+  adm.get('/map', async (req, res) => {
+    res.json({ ...(await tracking.mapOverview(req.user.companyId)), tileUrl: mapTiles.url, attribution: process.env.MAP_ATTRIBUTION ?? null });
   });
 
   adm.get('/staff', async (req, res) => res.json(await admin.listStaff(req.user.companyId)));

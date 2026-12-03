@@ -9,8 +9,15 @@ const DIMENSIONS = {
   bus: { select: 'b.registration', label: 'bus' },
   route: { select: 'r.name', label: 'route' },
   conductor: { select: `COALESCE(c.full_name, 'Unassigned')`, label: 'conductor' },
-  day: { select: `to_char((k.created_at AT TIME ZONE '${TZ}')::date, 'YYYY-MM-DD')`, label: 'day' },
 };
+
+// Weeks start on Monday and are labelled by that date; months by YYYY-MM. Fixed strings, never built from input.
+const PERIODS = {
+  day: `to_char((k.created_at AT TIME ZONE '${TZ}')::date, 'YYYY-MM-DD')`,
+  week: `to_char(date_trunc('week', k.created_at AT TIME ZONE '${TZ}'), 'YYYY-MM-DD')`,
+  month: `to_char(date_trunc('month', k.created_at AT TIME ZONE '${TZ}'), 'YYYY-MM')`,
+};
+export const PERIOD_NAMES = Object.keys(PERIODS);
 
 const FROM = `
   FROM tickets k
@@ -21,18 +28,19 @@ const FROM = `
   LEFT JOIN (SELECT ticket_id, sum(amount_cents) AS paid FROM payments GROUP BY ticket_id) p ON p.ticket_id = k.id
  WHERE k.company_id = $1 AND k.status <> 'cancelled' AND k.created_at >= $2 AND k.created_at < $3`;
 
-export async function revenueReport(companyId, from, to) {
+export async function revenueReport(companyId, from, to, period = 'day') {
   if (!(to > from)) throw new HttpError(400, 'BAD_INPUT', 'to must be after from');
+  if (!PERIODS[period]) throw new HttpError(400, 'BAD_INPUT', `period: must be one of ${PERIOD_NAMES.join(', ')}`);
   const args = [companyId, from, to];
 
   const groups = {};
-  for (const [key, d] of Object.entries(DIMENSIONS)) {
+  for (const [key, d] of Object.entries({ ...DIMENSIONS, period: { select: PERIODS[period] } })) {
     const { rows } = await pool.query(
       `SELECT ${d.select} AS name, count(*) AS tickets,
               count(*) FILTER (WHERE COALESCE(p.paid, 0) >= k.fare_cents) AS "paidTickets",
               COALESCE(sum(k.fare_cents), 0) AS "expectedCents",
               COALESCE(sum(LEAST(COALESCE(p.paid, 0), k.fare_cents)), 0) AS "collectedCents"
-         ${FROM} GROUP BY 1 ORDER BY ${key === 'day' ? '1' : '"expectedCents" DESC, 1'}`,
+         ${FROM} GROUP BY 1 ORDER BY ${key === 'period' ? '1' : '"expectedCents" DESC, 1'}`,
       args,
     );
     groups[key] = rows.map((r) => ({
@@ -53,15 +61,15 @@ export async function revenueReport(companyId, from, to) {
     args,
   );
 
-  const sum = (key) => groups.day.reduce((n, r) => n + r[key], 0);
+  const sum = (key) => groups.period.reduce((n, r) => n + r[key], 0);
   return {
-    from, to, timezone: TZ,
+    from, to, period, timezone: TZ,
     totals: {
       tickets: sum('tickets'), paidTickets: sum('paidTickets'),
       expectedCents: sum('expectedCents'), collectedCents: sum('collectedCents'), outstandingCents: sum('outstandingCents'),
       collectedByMethod: Object.fromEntries(methods.rows.map((r) => [r.method, Number(r.cents)])),
     },
-    byBus: groups.bus, byRoute: groups.route, byConductor: groups.conductor, byDay: groups.day,
+    byBus: groups.bus, byRoute: groups.route, byConductor: groups.conductor, byPeriod: groups.period,
   };
 }
 

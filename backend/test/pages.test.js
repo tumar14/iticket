@@ -28,7 +28,7 @@ test('the conductor app shares the server fare engine and ships an offline worke
   assert.equal(fare.status, 200);
   assert.match(fare.headers.get('content-type'), /javascript/);
   assert.match(await fare.text(), /export function quoteFare/);
-  for (const path of ['/sw.js', '/manifest.webmanifest', '/conductor.js', '/passenger.js', '/owner.js', '/setup.js', '/app.css']) {
+  for (const path of ['/sw.js', '/manifest.webmanifest', '/conductor.js', '/passenger.js', '/owner.js', '/setup.js', '/map.js', '/app.css']) {
     assert.equal((await fetch(base + path)).status, 200, path);
   }
 });
@@ -37,4 +37,26 @@ test('source files and unknown paths are not served', async () => {
   assert.equal((await fetch(`${base}/src/auth.js`)).status, 404);
   assert.equal((await fetch(`${base}/package.json`)).status, 404);
   assert.equal((await fetch(`${base}/..%2fsrc%2fauth.js`)).status, 404);
+});
+
+test('map tile setting: https with {z}/{x}/{y} only, and the CSP allows exactly that origin', async () => {
+  const { parseTileUrl } = await import('../src/app.js');
+  assert.deepEqual(parseTileUrl(undefined), { url: null, origin: null });
+  assert.equal(parseTileUrl('https://tiles.example.test/{z}/{x}/{y}.png').origin, 'https://tiles.example.test');
+  for (const bad of ['http://tiles.example.test/{z}/{x}/{y}.png', 'https://tiles.example.test/tiles.png', 'not a url', 'https://t.test/{z}/{x}/']) {
+    assert.throws(() => parseTileUrl(bad), /MAP_TILE_URL/, bad);
+  }
+
+  process.env.MAP_TILE_URL = 'https://tiles.example.test/{z}/{x}/{y}.png';
+  const tiled = createApp().listen(0);
+  try {
+    await new Promise((r) => tiled.once('listening', r));
+    const res = await fetch(`http://127.0.0.1:${tiled.address().port}/owner`);
+    assert.match(res.headers.get('content-security-policy'), /img-src 'self' data: https:\/\/tiles\.example\.test;/);
+  } finally {
+    delete process.env.MAP_TILE_URL;
+    tiled.close();
+  }
+  const plain = await fetch(`${base}/owner`);
+  assert.match(plain.headers.get('content-security-policy'), /img-src 'self' data:;/);
 });

@@ -34,3 +34,9 @@ main.wide { max-width:960px; }
 .stop-row { display:flex; gap:8px; align-items:center; margin:6px 0; } .stop-row > * { margin:0; } .stop-row button { width:auto; }
 .inline-actions { display:flex; gap:8px; flex-wrap:wrap; } .inline-actions button { width:auto; margin-top:10px; }
 @media print { .no-print { display:none !important; } body { background:#fff; } .card { border:0; } #setup > :not(#qrSheet) { display:none !important; } }
+.map-wrap { position:relative; height:420px; overflow:hidden; border:1px solid var(--line); border-radius:8px; background:var(--card); touch-action:none; }
+.map-wrap canvas { position:absolute; inset:0; width:100%; height:100%; cursor:grab; }
+.map-tiles { position:absolute; inset:0; } .map-tiles img { position:absolute; width:256px; height:256px; max-width:none; user-select:none; }
+.map-controls { position:absolute; top:8px; right:8px; display:flex; flex-direction:column; gap:4px; z-index:2; } .map-controls button { width:44px; min-height:36px; margin:0; padding:2px; }
+.map-attr { position:absolute; bottom:2px; left:6px; font-size:.7rem; background:rgba(255,255,255,.8); color:#000; padding:0 4px; z-index:2; }
+.map-info { margin-top:8px; display:grid; gap:2px; }

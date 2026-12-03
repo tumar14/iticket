@@ -192,8 +192,8 @@ test('revenue report groups by bus, route, conductor and day; company scoped', {
   assert.equal(r.byBus[0].name, 'BUS 1');
   assert.equal(r.byRoute[0].name, 'Mbabane-Nhlangano');
   assert.equal(r.byConductor[0].name, 'Con A');
-  assert.equal(r.byDay.length, 1);
-  assert.match(r.byDay[0].name, /^\d{4}-\d{2}-\d{2}$/);
+  assert.equal(r.byPeriod.length, 1);
+  assert.match(r.byPeriod[0].name, /^\d{4}-\d{2}-\d{2}$/);
 
   const empty = (await api('GET', '/admin/reports/revenue', { token: s.ownerB })).json;
   assert.equal(empty.totals.tickets, 0);
@@ -202,4 +202,39 @@ test('revenue report groups by bus, route, conductor and day; company scoped', {
   assert.equal((await api('GET', '/admin/reports/revenue?from=2026-02-01T00:00:00Z&to=2026-01-01T00:00:00Z', { token: s.owner })).status, 400);
   assert.equal((await api('GET', '/admin/reports/revenue?from=garbage', { token: s.owner })).status, 400);
   assert.equal((await api('GET', '/admin/reports/revenue', { token: s.con })).status, 403);
+});
+
+test('owner map data: running buses with trail, route stops, company scoped, no tiles by default', { skip }, async () => {
+  const map = await api('GET', '/admin/map', { token: s.owner });
+  assert.equal(map.status, 200);
+  assert.equal(map.json.tileUrl, null);
+  assert.equal(map.json.buses.length, 1);
+  const bus = map.json.buses[0];
+  assert.equal(bus.registration, 'BUS 1');
+  assert.equal(bus.status, 'moving');
+  assert.ok(bus.trail.length >= 2);
+  assert.deepEqual(Object.keys(bus.trail[0]).sort(), ['lat', 'lng']);
+  assert.deepEqual(map.json.routes[bus.routeId].stops.map((x) => x.name), ['Mbabane', 'Manzini', 'Nhlangano']);
+
+  assert.deepEqual((await api('GET', '/admin/map', { token: s.ownerB })).json, { buses: [], routes: {}, tileUrl: null });
+  assert.equal((await api('GET', '/admin/map', { token: s.con })).status, 403);
+  assert.equal((await api('GET', '/admin/map')).status, 401);
+});
+
+test('revenue can be grouped by day, week (Monday start) or month; totals agree', { skip }, async () => {
+  const get = async (q) => (await api('GET', `/admin/reports/revenue${q}`, { token: s.owner })).json;
+  const day = await get('');
+  const week = await get('?period=week');
+  const month = await get('?period=month');
+
+  assert.equal(day.period, 'day');
+  assert.equal(week.period, 'week');
+  assert.match(week.byPeriod[0].name, /^\d{4}-\d{2}-\d{2}$/);
+  assert.equal(new Date(`${week.byPeriod[0].name}T00:00:00Z`).getUTCDay(), 1);
+  assert.match(month.byPeriod[0].name, /^\d{4}-\d{2}$/);
+  for (const r of [week, month]) {
+    assert.equal(r.totals.expectedCents, day.totals.expectedCents);
+    assert.equal(r.byPeriod.reduce((n, x) => n + x.expectedCents, 0), day.totals.expectedCents);
+  }
+  assert.equal((await api('GET', '/admin/reports/revenue?period=year', { token: s.owner })).status, 400);
 });
