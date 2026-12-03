@@ -6,6 +6,7 @@ import { rateLimit } from './ratelimit.js';
 import { publicBaseUrl, seatQrSvg } from './qr.js';
 import * as admin from './admin.js';
 import * as inbox from './inbox.js';
+import * as mm from './mobilemoney.js';
 import * as reports from './reports.js';
 import { PERIOD_NAMES } from './reports.js';
 import { DEFAULT_LAYOUT, LAYOUTS } from './layout.js';
@@ -40,7 +41,8 @@ export function createApp({ loginLimit = 10, publicLimit = 60, lostLimit = 10 } 
     });
     next();
   });
-  app.use(express.json({ limit: '50kb' }));
+  // The raw body is kept so webhook signatures can be verified against exactly what was sent.
+  app.use(express.json({ limit: '50kb', verify: (req, _res, buf) => { req.rawBody = buf; } }));
 
   const pages = fileURLToPath(new URL('../public/', import.meta.url));
   const page = (file) => (_req, res) => res.sendFile(file, { root: pages });
@@ -82,7 +84,9 @@ export function createApp({ loginLimit = 10, publicLimit = 60, lostLimit = 10 } 
     res.json(await svc.tripDashboard({ companyId: req.user.companyId, tripId: v.id(req.params.id, 'id') }));
   });
 
-  app.get('/setup-options', requireAuth(...STAFF), async (req, res) => res.json(await reports.setupOptions(req.user)));
+  app.get('/setup-options', requireAuth(...STAFF), async (req, res) => {
+    res.json({ ...(await reports.setupOptions(req.user)), mobileMoney: mm.mobileMoneyEnabled() });
+  });
 
   app.get('/trips/:id/pack', requireAuth(...STAFF), async (req, res) => {
     res.json(await reports.tripPack(req.user.companyId, v.id(req.params.id, 'id')));
@@ -192,6 +196,30 @@ export function createApp({ loginLimit = 10, publicLimit = 60, lostLimit = 10 } 
     const no = String(req.params.no).toUpperCase();
     if (!/^TK\d{8}$/.test(no)) throw new HttpError(400, 'BAD_INPUT', 'no: ticket numbers look like TK00000123');
     res.json(await svc.verifyTicket({ companyId: req.user.companyId, ticketNo: no }));
+  });
+
+  app.post('/tickets/:id/payment-requests', requireAuth(...STAFF), async (req, res) => {
+    const b = v.body(req);
+    const msisdn = String(b.msisdn ?? '').replace(/[\s+()-]/g, '');
+    if (!/^\d{8,15}$/.test(msisdn)) throw new HttpError(400, 'BAD_INPUT', 'msisdn: enter the passenger\'s mobile number, digits only');
+    const { request, created } = await mm.requestMobileMoney({
+      companyId: req.user.companyId,
+      ticketId: v.id(req.params.id, 'id'),
+      msisdn,
+      clientRequestId: v.uuid(b.clientRequestId, 'clientRequestId'),
+      userId: req.user.id,
+    });
+    res.status(created ? 201 : 200).json(request);
+  });
+
+  app.get('/payment-requests/:id', requireAuth(...STAFF), async (req, res) => {
+    res.json(await mm.refreshRequest({ companyId: req.user.companyId, id: v.id(req.params.id, 'id') }));
+  });
+
+  // Called by the payment provider, not by a signed-in user: authenticity comes from the provider's signature.
+  app.post('/payment-webhooks/:provider', rateLimit(120, 60_000), async (req, res) => {
+    if (!req.rawBody) throw new HttpError(400, 'BAD_INPUT', 'JSON body required');
+    res.json(await mm.handleWebhook(v.text(req.params.provider, 'provider', { required: true, max: 40 }), req.rawBody, req.headers));
   });
 
   app.post('/tickets/:id/alight', requireAuth(...STAFF), async (req, res) => {
@@ -325,6 +353,10 @@ export function createApp({ loginLimit = 10, publicLimit = 60, lostLimit = 10 } 
     res.json(await inbox.updateLostProperty(req.user.companyId, v.id(req.params.id, 'id'), {
       status: v.oneOf(b.status, 'status', inbox.LOST_STATUSES), note: v.text(b.note, 'note', { max: 1000 }),
     }));
+  });
+
+  adm.get('/payment-requests', async (req, res) => {
+    res.json(await mm.listRequests(req.user.companyId, statusFilter(req, ['pending', 'succeeded', 'failed', 'expired', 'needs_review'])));
   });
 
   adm.get('/payments', async (req, res) => {

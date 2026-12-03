@@ -296,6 +296,46 @@ function render() {
   renderReportPending();
 }
 
+// Mobile money: ask the passenger's phone for approval, then wait for the provider's answer. Needs a connection.
+let openMomo = null;
+const momo = {};
+
+async function requestMomo(t) {
+  const m = (momo[t.key] ??= {});
+  const phone = (m.phone ?? '').trim();
+  if (!/^[\d\s+()-]{8,20}$/.test(phone)) { m.msg = "Enter the passenger's mobile number."; render(); return; }
+  m.id ??= uuid();
+  m.busy = true;
+  m.msg = 'Request sent. Waiting for the passenger to approve on their phone...';
+  render();
+  try {
+    let r = await api('POST', `/tickets/${t.id}/payment-requests`, { msisdn: phone, clientRequestId: m.id });
+    for (let i = 0; i < 40 && r.status === 'pending'; i++) {
+      await new Promise((ok) => setTimeout(ok, 3000));
+      r = await api('GET', `/payment-requests/${r.id}`);
+    }
+    if (r.status === 'succeeded') {
+      delete momo[t.key];
+      openMomo = null;
+      say('Paid by mobile money', 'ok');
+      await sync();
+    } else if (r.status === 'needs_review') {
+      m.msg = 'Money was received but needs checking by the owner. Do not take cash again.';
+    } else if (r.status === 'pending' || r.status === 'expired') {
+      m.msg = 'No answer from the passenger yet. You can ask again or take cash.';
+      if (r.status === 'expired') delete m.id;
+    } else {
+      m.msg = `Not paid: ${r.failureReason ?? r.status}`;
+      delete m.id;
+    }
+  } catch (err) {
+    m.msg = err instanceof Offline ? 'Mobile money needs a connection. Take cash or try again.' : err.message;
+  } finally {
+    m.busy = false;
+    render();
+  }
+}
+
 function ticketRow(t) {
   const due = dueOf(t);
   const row = h('div', { class: 'card' },
@@ -321,9 +361,20 @@ function ticketRow(t) {
     });
     row.append(h('label', {}, 'Cash received (E)'), input, change, h('div', { class: 'row' }, go, h('button', { type: 'button', class: 'secondary', onclick: () => { openCollect = null; render(); } }, 'Back')));
     queueMicrotask(update);
+  } else if (openMomo === t.key && due) {
+    const m = (momo[t.key] ??= {});
+    const phone = h('input', { type: 'tel', inputMode: 'tel', placeholder: 'for example 7612 3456', value: m.phone ?? '', disabled: !!m.busy });
+    phone.addEventListener('input', () => { m.phone = phone.value; });
+    row.append(
+      h('label', {}, `Passenger's mobile number (they will be asked to approve ${money(due)})`), phone,
+      m.msg ? h('p', { class: 'muted' }, m.msg) : null,
+      h('div', { class: 'row' },
+        h('button', { type: 'button', disabled: !!m.busy, onclick: () => requestMomo(t) }, m.busy ? 'Waiting...' : 'Send request'),
+        h('button', { type: 'button', class: 'secondary', onclick: () => { openMomo = null; render(); } }, 'Back')));
   } else {
     row.append(h('div', { class: 'row' },
       due ? h('button', { type: 'button', onclick: () => { openCollect = t.key; render(); } }, 'Collect') : null,
+      due && state.mobileMoney && t.id ? h('button', { type: 'button', class: 'secondary', onclick: () => { openMomo = t.key; render(); } }, 'Mobile money') : null,
       h('button', { type: 'button', class: 'secondary', onclick: () => markAlighted(t) }, 'Got off'),
       !t.paidCents ? h('button', { type: 'button', class: 'secondary', onclick: () => cancelTicket(t) }, 'Cancel') : null));
   }
@@ -391,14 +442,26 @@ $('loginForm').addEventListener('submit', async (e) => {
   } catch (err) { say(err instanceof Offline ? 'No connection. Sign in needs internet.' : err.message, 'err'); }
 });
 
+// Whether mobile money is switched on can change on the server, so it is re-read at sign-in and start-up,
+// including when a trip is already open on this phone.
+async function refreshFlags() {
+  try {
+    state.mobileMoney = !!(await api('GET', '/setup-options')).mobileMoney;
+    save();
+    render();
+  } catch { /* offline: keep the last known value */ }
+}
+
 async function afterLogin() {
   render();
-  if (state.trip) { sync(); return; }
+  if (state.trip) { refreshFlags(); sync(); return; }
   const o = await api('GET', '/setup-options');
-  if (o.activeTripId) { await openTrip(o.activeTripId); render(); sync(); return; }
+  if (o.activeTripId) { await openTrip(o.activeTripId); state.mobileMoney = !!o.mobileMoney; save(); render(); sync(); return; }
   startOptions = o;
   options($('bus'), o.buses.map((b) => [b.id, b.registration]));
   options($('route'), o.routes.map((r) => [r.id, r.name]));
+  state.mobileMoney = !!o.mobileMoney;
+  save();
   options($('driver'), o.drivers.map((d) => [d.id, d.fullName]), '(no driver)');
   useBusDriver();
   render();
@@ -613,5 +676,5 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').cat
 
 render();
 if (state.token) {
-  if (state.trip) { startGps(); sync(); } else afterLogin().catch((e) => say(e.message, 'err'));
+  if (state.trip) { startGps(); refreshFlags(); sync(); } else afterLogin().catch((e) => say(e.message, 'err'));
 }
