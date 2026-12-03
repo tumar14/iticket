@@ -1,5 +1,5 @@
 const $ = (id) => document.getElementById(id);
-const money = (c) => `E${(c / 100).toFixed(2)}`;
+const money = (c) => `E${(c / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 let token = sessionStorage.getItem('iticket.owner.token');
 let timer;
 
@@ -41,8 +41,32 @@ function ago(iso) {
   return s < 90 ? `${s}s ago` : s < 5400 ? `${Math.round(s / 60)} min ago` : `${Math.round(s / 3600)} h ago`;
 }
 
+const METHOD_LABEL = { cash: 'Cash', mobile_money: 'Mobile money', card: 'Card', wallet: 'Wallet' };
+const moneyShort = (c) => `E${(c / 100).toLocaleString('en-US', { maximumFractionDigits: 0 })}`;
+const PERIOD_FIRST = { day: 'Day', week: 'Week starting', month: 'Month' };
+const day = (name) => new Date(`${name}T00:00:00`).toLocaleDateString([], { day: 'numeric', month: 'short' });
+const PERIOD_AXIS = { day, week: day, month: (name) => new Date(`${name}-01T00:00:00`).toLocaleDateString([], { month: 'short', year: '2-digit' }) };
+
+// The stat tiles read from the latest report, fleet and open-report counts, whichever arrived last.
+const latest = { report: null, fleet: null, counts: null };
+function renderTiles() {
+  const { report: r, fleet, counts } = latest;
+  const tile = (label, value, sub) => h('div', { className: 'tile' }, h('div', { className: 'label' }, label), h('div', { className: 'value' }, value), h('div', { className: 'sub' }, sub ?? ''));
+  const t = r?.totals;
+  const methods = t ? Object.entries(t.collectedByMethod).map(([m, c]) => `${METHOD_LABEL[m] ?? m} ${money(c)}`).join(', ') : '';
+  $('tiles').replaceChildren(
+    tile('Collected', t ? money(t.collectedCents) : '-', t ? `of ${money(t.expectedCents)} expected${methods ? `. ${methods}` : ''}` : ''),
+    tile('Outstanding', t ? money(t.outstandingCents) : '-', t ? `${t.tickets - t.paidTickets} unpaid tickets` : ''),
+    tile('Tickets', t ? String(t.tickets) : '-', t ? `${t.paidTickets} paid` : ''),
+    tile('Buses running', fleet ? String(fleet.filter((b) => b.tripId).length) : '-', fleet ? `of ${fleet.length} buses` : ''),
+    tile('Open reports', counts ? String(counts.incidents + counts.lostProperty) : '-', counts ? `${counts.incidents} incidents, ${counts.lostProperty} lost items` : ''),
+  );
+}
+
 async function loadFleet() {
   const fleet = await api('GET', '/admin/fleet');
+  latest.fleet = fleet;
+  renderTiles();
   $('fleet').replaceChildren(table(
     ['Bus', 'Status', 'Route', 'On board', 'Driver / Conductor', 'Last seen', 'Location'],
     fleet.map((b) => {
@@ -57,18 +81,19 @@ async function loadFleet() {
   ));
 }
 
-const METHOD_LABEL = { cash: 'Cash', mobile_money: 'Mobile money', card: 'Card', wallet: 'Wallet' };
-
+const PAY_HEADS = ['When', 'Bus', 'Ticket', 'Seat', 'Method', 'Paid', 'Change', 'Recorded by'];
 async function loadPayments() {
   const r = await api('GET', '/admin/payments?limit=100');
   const when = (iso) => new Date(iso).toLocaleString([], { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
   const methods = Object.entries(r.totals.byMethod).map(([m, v]) => `${METHOD_LABEL[m] ?? m} ${money(v.amountCents)}`).join(' | ') || 'none';
+  const payRow = (p) => [
+    when(p.createdAt), p.registration, p.ticketNo, p.seatNumber ? String(p.seatNumber) : 'Standing', METHOD_LABEL[p.method] ?? p.method,
+    money(p.amountCents), p.changeCents ? money(p.changeCents) : '-', p.recordedBy ?? '-',
+  ];
   $('payments').replaceChildren(
     h('p', {}, h('strong', {}, `${r.totals.count} payments, ${money(r.totals.amountCents)}`), ` (${methods})${r.truncated ? ' | showing the newest 100' : ''}`),
-    table(['When', 'Bus', 'Ticket', 'Seat', 'Method', 'Paid', 'Change', 'Recorded by'], r.payments.map((p) => [
-      when(p.createdAt), p.registration, p.ticketNo, p.seatNumber ? String(p.seatNumber) : 'Standing', METHOD_LABEL[p.method] ?? p.method,
-      money(p.amountCents), p.changeCents ? money(p.changeCents) : '-', p.recordedBy ?? '-',
-    ])),
+    table(PAY_HEADS, r.payments.slice(0, 8).map(payRow)),
+    ...(r.payments.length > 8 ? [h('details', { className: 'table-view' }, h('summary', {}, `Show the other ${r.payments.length - 8} payments`), table(PAY_HEADS, r.payments.slice(8).map(payRow)))] : []),
   );
 }
 
@@ -84,17 +109,28 @@ async function loadReport() {
   if ($('to').value) q.set('to', new Date(`${$('to').value}T23:59:59`).toISOString());
   q.set('period', $('period').value);
   const r = await api('GET', `/admin/reports/revenue?${q}`);
-  const rows = (list) => list.map((x) => [x.name, String(x.tickets), money(x.expectedCents), money(x.collectedCents), money(x.outstandingCents)]);
+  latest.report = r;
+  renderTiles();
+  $('rangeNote').textContent = `Revenue figures cover ${$('from').value} to ${$('to').value}. Change the dates under Revenue.`;
+
+  const asRows = (list, label = (x) => x.name) => list.map((x) => ({ label: label(x), collected: x.collectedCents, outstanding: x.outstandingCents, tickets: x.tickets }));
+  const tableRows = (list) => list.map((x) => [x.name, String(x.tickets), money(x.expectedCents), money(x.collectedCents), money(x.outstandingCents)]);
   const heads = (first) => [first, 'Tickets', 'Expected', 'Collected', 'Outstanding'];
-  const methods = Object.entries(r.totals.collectedByMethod).map(([m, c]) => `${m.replace('_', ' ')}: ${money(c)}`).join(' | ') || 'none';
-  const section = (title, first, list) => h('div', { className: 'card' }, h('h2', {}, title), table(heads(first), rows(list)));
+  const draws = [];
+  const section = (title, first, list, draw) => {
+    const box = h('div', {});
+    draws.push(() => draw(box));
+    return h('div', { className: 'card' }, h('h2', {}, title), box, h('details', { className: 'table-view' }, h('summary', {}, 'Show table'), table(heads(first), tableRows(list))));
+  };
+  const chartOpts = (title) => ({ money, tick: moneyShort, title });
   $('report').replaceChildren(
-    h('div', { className: 'card' }, h('h2', {}, 'Totals'),
-      h('p', {}, `${r.totals.tickets} tickets (${r.totals.paidTickets} paid). Expected ${money(r.totals.expectedCents)}, collected ${money(r.totals.collectedCents)}, outstanding ${money(r.totals.outstandingCents)}.`),
-      h('p', { className: 'muted' }, `Collected by method: ${methods}`)),
-    section('By bus', 'Bus', r.byBus), section('By route', 'Route', r.byRoute),
-    section('By conductor', 'Conductor', r.byConductor), section(`By ${r.period}`, { day: 'Day', week: 'Week starting', month: 'Month' }[r.period], r.byPeriod),
+    section(`Revenue by ${r.period}`, PERIOD_FIRST[r.period], r.byPeriod, (box) => Charts.stackedColumns(box, asRows(r.byPeriod, (x) => PERIOD_AXIS[r.period](x.name)), chartOpts('Revenue by period'))),
+    section('By bus', 'Bus', r.byBus, (box) => Charts.stackedBars(box, asRows(r.byBus), chartOpts('Revenue by bus'))),
+    section('By route', 'Route', r.byRoute, (box) => Charts.stackedBars(box, asRows(r.byRoute), chartOpts('Revenue by route'))),
+    section('By conductor', 'Conductor', r.byConductor, (box) => Charts.stackedBars(box, asRows(r.byConductor), chartOpts('Revenue by conductor'))),
   );
+  // Charts measure their container, so they are drawn once it is on the page.
+  for (const draw of draws) draw();
 }
 
 function show() {
@@ -139,6 +175,8 @@ show();
 let lastIncidentCount = null;
 async function refreshCounts() {
   const c = await api('GET', '/admin/inbox-counts');
+  latest.counts = c;
+  renderTiles();
   const total = c.incidents + c.lostProperty;
   $('tabReports').textContent = total ? `Reports (${total})` : 'Reports';
   document.title = total ? `(${total}) iTicket Owner` : 'iTicket Owner Dashboard';

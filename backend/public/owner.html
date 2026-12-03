@@ -1,8 +1,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<link rel="icon" href="data:,">
+<link rel="icon" href="/logo.svg" type="image/svg+xml">
 <title>iTicket Owner Dashboard</title>
 <link rel="stylesheet" href="/app.css">
-<div class="bar no-print"><strong>iTicket Owner</strong><button id="logoutBtn" class="secondary hidden" type="button">Sign out</button></div>
+<div class="bar no-print"><span><img class="logo" src="/logo.svg" alt="" width="26" height="26"><strong>iTicket Owner</strong></span><button id="logoutBtn" class="secondary hidden" type="button">Sign out</button></div>
 <main class="wide">
   <div id="msg" class="msg hidden no-print" role="status"></div>
   <form id="loginForm" class="card">
@@ -18,22 +18,28 @@
       <button id="tabSetup" class="tab" type="button">Setup</button>
     </nav>
     <div id="overview">
-      <div class="card"><h2>Live map</h2><div id="map"></div></div>
-      <div class="card"><h2>Fleet</h2><div class="scroll" id="fleet"></div><p class="muted">Updates every 15 seconds.</p></div>
-      <div class="card"><h2>Recent payments</h2><div id="payments"></div><p class="muted">Last 7 days, newest first (up to 100).</p></div>
-      <form id="rangeForm" class="card">
+      <p id="rangeNote" class="muted"></p>
+      <div id="tiles" class="tiles"></div>
+      <form id="rangeForm" class="card filters">
         <h2>Revenue</h2>
-        <div class="row"><div><label for="from">From</label><input id="from" type="date"></div><div><label for="to">To</label><input id="to" type="date"></div></div>
-        <label for="period">Group the totals by</label>
-        <select id="period"><option value="day">Day</option><option value="week">Week (starting Monday)</option><option value="month">Month</option></select>
-        <button type="submit">Show report</button>
+        <div class="filter-row">
+          <div><label for="from">From</label><input id="from" type="date"></div>
+          <div><label for="to">To</label><input id="to" type="date"></div>
+          <div><label for="period">Group by</label>
+            <select id="period"><option value="day">Day</option><option value="week">Week (from Monday)</option><option value="month">Month</option></select></div>
+          <div><button type="submit">Show</button></div>
+        </div>
       </form>
       <div id="report"></div>
+      <div class="card"><h2>Live map</h2><div id="map"></div></div>
+      <div class="card"><h2>Fleet</h2><div class="scroll" id="fleet"></div><p class="muted">Updates every 15 seconds.</p></div>
+      <div class="card"><h2>Recent payments</h2><div id="payments"></div><p class="muted">Last 7 days, newest first.</p></div>
     </div>
     <div id="reports" class="hidden"></div>
     <div id="setup" class="hidden"></div>
   </div>
 </main>
+<script src="/charts.js"></script>
 <script src="/map.js"></script>
 <script src="/setup.js"></script>
 <script src="/inbox.js"></script>

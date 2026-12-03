@@ -1,5 +1,7 @@
-:root { --bg:#f5f6f8; --card:#fff; --ink:#15202b; --muted:#5b6770; --brand:#0a6e4f; --brand-ink:#fff; --warn:#b54708; --bad:#b42318; --line:#d9dde1; --ok-bg:#e6f4ee; --warn-bg:#fff4e5; }
-@media (prefers-color-scheme: dark) { :root { --bg:#10151a; --card:#1a2128; --ink:#eef1f3; --muted:#9aa5ae; --brand:#3ec28f; --brand-ink:#06251a; --line:#2d3740; --ok-bg:#123024; --warn-bg:#33240f; } }
+/* Colour tokens. Surfaces, ink and the two chart series come from the data-viz palette, which was validated
+   (colour-blind separation and contrast) in both modes; the brand green is used for actions and the logo. */
+:root { --bg:#f9f9f7; --card:#fcfcfb; --ink:#0b0b0b; --muted:#52514e; --muted-2:#898781; --brand:#0a6e4f; --brand-ink:#fff; --warn:#b54708; --bad:#b42318; --line:#e1e0d9; --axis:#c3c2b7; --ok-bg:#e6f4ee; --warn-bg:#fff4e5; --series-1:#2a78d6; --series-2:#eb6834; --tile:#f1f0ec; }
+@media (prefers-color-scheme: dark) { :root { --bg:#0d0d0d; --card:#1a1a19; --ink:#fff; --muted:#c3c2b7; --muted-2:#898781; --brand:#3ec28f; --brand-ink:#06251a; --line:#2c2c2a; --axis:#383835; --ok-bg:#123024; --warn-bg:#33240f; --series-1:#3987e5; --series-2:#d95926; --tile:#232321; } }
 * { box-sizing: border-box; }
 body { margin:0; font:16px/1.4 system-ui, sans-serif; background:var(--bg); color:var(--ink); }
 main { max-width:640px; margin:0 auto; padding:12px; }
@@ -49,3 +51,20 @@ main.wide { max-width:960px; }
 .result h3 { margin:0 0 6px; }
 .card.urgent { border-color:var(--bad); border-width:2px; } textarea { font:inherit; width:100%; padding:8px 10px; border-radius:8px; border:1px solid var(--line); background:var(--card); color:var(--ink); }
 label.check { display:flex; align-items:center; gap:8px; color:var(--ink); } label.check input { width:auto; min-height:0; margin:0; }
+/* Brand header and stat tiles */
+.brand { display:flex; align-items:center; gap:10px; padding:10px 0 2px; } .brand img { width:32px; height:32px; border-radius:8px; } .brand strong { font-size:1.15rem; letter-spacing:.2px; }
+.bar img.logo { width:26px; height:26px; border-radius:7px; margin-right:8px; vertical-align:middle; }
+.tiles { display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:10px; margin:10px 0; }
+.tile { background:var(--tile); border-radius:10px; padding:12px 14px; } .tile .label { font-size:.82rem; color:var(--muted); } .tile .value { font-size:1.6rem; font-weight:700; line-height:1.15; margin-top:2px; } .tile .sub { font-size:.8rem; color:var(--muted); margin-top:2px; }
+/* Charts */
+.chart { position:relative; } .chart svg { max-width:100%; display:block; }
+.legend { display:flex; gap:16px; margin:0 0 6px; font-size:.85rem; color:var(--muted); } .legend .key { display:inline-flex; align-items:center; gap:6px; }
+.sw { width:10px; height:10px; border-radius:3px; display:inline-block; } .sw.s1 { background:var(--series-1); } .sw.s2 { background:var(--series-2); }
+.bar-1 { fill:var(--series-1); } .bar-2 { fill:var(--series-2); }
+.chart .grid { stroke:var(--line); stroke-width:1; } .chart .axis { stroke:var(--axis); stroke-width:1; }
+.chart .axis-text { fill:var(--muted); font-size:11px; font-family:system-ui, sans-serif; } .chart .value-text { fill:var(--ink); font-size:12px; font-weight:600; font-family:system-ui, sans-serif; }
+.chart .hit { fill:transparent; } .chart .col:hover .hit, .chart .col:focus .hit { fill:var(--tile); } .chart .col:focus { outline:none; }
+.chart .tip { position:absolute; z-index:3; background:var(--card); color:var(--ink); border:1px solid var(--line); border-radius:8px; padding:8px 10px; font-size:.82rem; box-shadow:0 2px 8px rgba(0,0,0,.18); pointer-events:none; white-space:nowrap; } .tip-title { font-weight:700; margin-bottom:2px; }
+details.table-view { margin-top:10px; } details.table-view summary { cursor:pointer; color:var(--muted); font-size:.9rem; }
+.card h2 { display:flex; align-items:baseline; gap:8px; } h2 small { font-weight:400; color:var(--muted); font-size:.8rem; }
+.filters h2 { margin-bottom:0; } .filter-row { display:flex; flex-wrap:wrap; gap:10px; align-items:flex-end; } .filter-row > div { flex:1 1 140px; } .filter-row > div:last-child { flex:0 0 auto; min-width:96px; } .filter-row button { margin-top:0; }
