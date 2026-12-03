@@ -90,29 +90,36 @@ export async function listFares(companyId, routeId) {
 }
 
 // Setting a new fare closes the pair's currently open rule at the new rule's start, so history is kept.
+async function applyFare(db, routeId, { stopAId, stopBId, amountCents }, from) {
+  await db.query(
+    `UPDATE fare_rules SET effective_to = $4
+      WHERE route_id = $1 AND LEAST(stop_a_id, stop_b_id) = LEAST($2::bigint, $3::bigint)
+        AND GREATEST(stop_a_id, stop_b_id) = GREATEST($2::bigint, $3::bigint)
+        AND effective_to IS NULL AND effective_from < $4`,
+    [routeId, stopAId, stopBId, from],
+  );
+  const { rows } = await db.query(
+    `INSERT INTO fare_rules (route_id, stop_a_id, stop_b_id, amount_cents, effective_from)
+     VALUES ($1,$2,$3,$4,$5)
+     RETURNING id, stop_a_id AS "stopAId", stop_b_id AS "stopBId", amount_cents AS "amountCents",
+               effective_from AS "effectiveFrom", effective_to AS "effectiveTo"`,
+    [routeId, stopAId, stopBId, amountCents, from],
+  );
+  return rows[0];
+}
+
+async function requireStopsOnRoute(db, routeId, pairs) {
+  const ids = [...new Set(pairs.flatMap((p) => [p.stopAId, p.stopBId]))];
+  const onRoute = await db.query('SELECT stop_id FROM route_stops WHERE route_id = $1 AND stop_id = ANY($2::bigint[])', [routeId, ids]);
+  if (onRoute.rowCount !== ids.length) throw new HttpError(422, 'UNKNOWN_STOP', 'Both stops must be on this route');
+}
+
 export async function setFare(companyId, routeId, { stopAId, stopBId, amountCents, effectiveFrom }) {
   try {
     return await withTransaction(async (db) => {
       await requireRoute(db, companyId, routeId);
-      const onRoute = await db.query('SELECT stop_id FROM route_stops WHERE route_id = $1 AND stop_id = ANY($2::bigint[])', [routeId, [stopAId, stopBId]]);
-      if (onRoute.rowCount !== 2) throw new HttpError(422, 'UNKNOWN_STOP', 'Both stops must be on this route');
-
-      const from = effectiveFrom ?? new Date();
-      await db.query(
-        `UPDATE fare_rules SET effective_to = $4
-          WHERE route_id = $1 AND LEAST(stop_a_id, stop_b_id) = LEAST($2::bigint, $3::bigint)
-            AND GREATEST(stop_a_id, stop_b_id) = GREATEST($2::bigint, $3::bigint)
-            AND effective_to IS NULL AND effective_from < $4`,
-        [routeId, stopAId, stopBId, from],
-      );
-      const { rows } = await db.query(
-        `INSERT INTO fare_rules (route_id, stop_a_id, stop_b_id, amount_cents, effective_from)
-         VALUES ($1,$2,$3,$4,$5)
-         RETURNING id, stop_a_id AS "stopAId", stop_b_id AS "stopBId", amount_cents AS "amountCents",
-                   effective_from AS "effectiveFrom", effective_to AS "effectiveTo"`,
-        [routeId, stopAId, stopBId, amountCents, from],
-      );
-      return rows[0];
+      await requireStopsOnRoute(db, routeId, [{ stopAId, stopBId }]);
+      return applyFare(db, routeId, { stopAId, stopBId, amountCents }, effectiveFrom ?? new Date());
     });
   } catch (err) {
     if (err.code === PG_EXCLUSION) throw conflict('FARE_OVERLAP', 'A fare for this pair already covers that start time');
@@ -120,6 +127,35 @@ export async function setFare(companyId, routeId, { stopAId, stopBId, amountCent
   }
 }
 
+// Many fares at once (the fare table): all are saved together or none are, all starting at the same moment.
+export async function setFares(companyId, routeId, fares, effectiveFrom) {
+  try {
+    return await withTransaction(async (db) => {
+      await requireRoute(db, companyId, routeId);
+      await requireStopsOnRoute(db, routeId, fares);
+      const from = effectiveFrom ?? new Date();
+      const saved = [];
+      for (const f of fares) saved.push(await applyFare(db, routeId, f, from));
+      return saved;
+    });
+  } catch (err) {
+    if (err.code === PG_EXCLUSION) throw conflict('FARE_OVERLAP', 'A fare for one of these pairs already covers that start time');
+    throw err;
+  }
+}
+
+// Fixes the amount of a fare nobody has paid yet (a typing mistake). Once tickets were sold at it, it is history:
+// set a new fare instead.
+export async function correctFare(companyId, routeId, fareId, amountCents) {
+  await withTransaction(async (db) => {
+    await requireRoute(db, companyId, routeId);
+    const f = (await db.query('SELECT id FROM fare_rules WHERE id = $1 AND route_id = $2 FOR UPDATE', [fareId, routeId])).rows[0];
+    if (!f) throw new HttpError(404, 'FARE_NOT_FOUND', 'Fare not found');
+    const sold = (await db.query('SELECT count(*)::int AS n FROM tickets WHERE fare_rule_id = $1', [fareId])).rows[0].n;
+    if (sold) throw new HttpError(409, 'IN_USE', `${sold === 1 ? '1 ticket was' : `${sold} tickets were`} sold at this fare, so it cannot be changed. Set a new fare instead; this one stays as history.`);
+    await db.query('UPDATE fare_rules SET amount_cents = $2 WHERE id = $1', [fareId, amountCents]);
+  });
+}
 
 const inUse = (message) => new HttpError(409, 'IN_USE', message);
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;

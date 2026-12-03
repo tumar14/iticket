@@ -68,6 +68,7 @@ function renderTiles() {
     tile('Outstanding', t ? money(t.outstandingCents) : '-', t ? `${t.tickets - t.paidTickets} unpaid tickets` : ''),
     tile('Tickets', t ? String(t.tickets) : '-', t ? `${t.paidTickets} paid` : ''),
     tile('Buses running', fleet ? String(fleet.filter((b) => b.tripId).length) : '-', fleet ? `of ${fleet.length} buses` : ''),
+    tile('Bus faults', counts ? String(counts.faults) : '-', counts ? (counts.busesOutOfService ? `${counts.busesOutOfService} out of service` : counts.faults ? 'all buses still running' : 'none open') : ''),
     tile('Open reports', counts ? String(counts.incidents + counts.lostProperty) : '-', counts ? `${counts.incidents} incidents, ${counts.lostProperty} lost items` : ''),
   );
 }
@@ -188,6 +189,7 @@ async function refreshCounts() {
   renderTiles();
   const total = c.incidents + c.lostProperty;
   $('tabReports').textContent = total ? `Reports (${total})` : 'Reports';
+  $('tabSetup').textContent = c.faults ? `Setup (${c.faults} fault${c.faults === 1 ? '' : 's'})` : 'Setup';
   document.title = total ? `(${total}) iTicket Owner` : 'iTicket Owner Dashboard';
   if (lastIncidentCount != null && c.incidents > lastIncidentCount) say('A new incident has been reported. Open the Reports tab.', 'err');
   lastIncidentCount = c.incidents;
@@ -199,7 +201,7 @@ function openTab(name) {
     $(`tab${n[0].toUpperCase()}${n.slice(1)}`).classList.toggle('active', name === n);
   }
   say('');
-  if (name === 'setup') Setup.show({ api, upload, h, say, money }, $('setup'));
+  if (name === 'setup') Setup.show({ api, upload, h, say, money, refreshCounts }, $('setup'));
   else if (name === 'reports') InboxUi.show({ api, h, say, refreshCounts }, $('reports'));
   else Promise.all([loadMap(), loadFleet(), loadPayments(), loadReport()]).catch((e) => say(e.message, 'err'));
   refreshCounts().catch(() => {});

@@ -35,6 +35,11 @@ export async function login(identifier, password) {
   const user = rows[0];
   const ok = await verifyPassword(password, user?.password_hash ?? DUMMY_HASH);
   if (!user || !ok) throw new HttpError(401, 'BAD_CREDENTIALS', 'Wrong login or password');
+  if (user.company_id != null) {
+    const { rows: co } = await pool.query('SELECT status FROM companies WHERE id = $1', [user.company_id]);
+    if (co[0]?.status === 'pending') throw new HttpError(403, 'COMPANY_PENDING', 'Your company registration is waiting for approval. We will contact you on the phone number you gave.');
+    if (co[0]?.status !== 'active') throw new HttpError(403, 'COMPANY_SUSPENDED', 'This company account is suspended. Contact the platform operator.');
+  }
 
   await pool.query('DELETE FROM sessions WHERE expires_at < now()');
   const token = randomBytes(32).toString('base64url');
@@ -59,7 +64,8 @@ export function requireAuth(...roles) {
       const { rows } = await pool.query(
         `SELECT u.id, u.company_id, u.role, u.full_name
            FROM sessions s JOIN users u ON u.id = s.user_id
-          WHERE s.token_hash = $1 AND s.expires_at > now() AND u.active`,
+           LEFT JOIN companies c ON c.id = u.company_id
+          WHERE s.token_hash = $1 AND s.expires_at > now() AND u.active AND (u.company_id IS NULL OR c.status = 'active')`,
         [sha256(token)],
       );
       const u = rows[0];

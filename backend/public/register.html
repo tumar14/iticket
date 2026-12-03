@@ -1,0 +1,33 @@
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/logo.svg" type="image/svg+xml">
+<title>Register your bus company - iTicket</title>
+<link rel="stylesheet" href="/app.css">
+<main>
+  <header class="brand"><img src="/logo.svg" alt="" width="32" height="32"><strong>iTicket</strong></header>
+  <h1>Register your bus company</h1>
+  <p class="muted">For bus and minibus owners. We check every registration before it is switched on, and we will call you on the number you give.</p>
+  <div id="msg" class="msg hidden" role="status"></div>
+  <form id="form" class="card">
+    <h2>Your company</h2>
+    <label for="companyName">Company name</label><input id="companyName" maxlength="100" required>
+    <label for="permit">Operating permit number</label><input id="permit" maxlength="60">
+    <p class="muted">The permit number on your road transport operating permit. We may ask to see the permit.</p>
+    <label for="address">Address</label><input id="address" maxlength="300" autocomplete="street-address">
+    <h2>You, the owner</h2>
+    <label for="fullName">Your full name</label><input id="fullName" maxlength="100" autocomplete="name" required>
+    <label for="email">Email (you will sign in with it)</label><input id="email" type="email" maxlength="200" autocomplete="username" required>
+    <label for="phone">Phone number</label><input id="phone" type="tel" maxlength="30" autocomplete="tel" required>
+    <label for="password">Password (at least 10 characters)</label><input id="password" type="password" minlength="10" maxlength="200" autocomplete="new-password" required>
+    <label for="password2">Repeat the password</label><input id="password2" type="password" minlength="10" maxlength="200" autocomplete="new-password" required>
+    <label class="check"><input id="terms" type="checkbox" required>
+      I agree that iTicket may keep these details to run my account, and that I will keep my passengers' details private.</label>
+    <button type="submit">Register</button>
+  </form>
+  <section id="done" class="card hidden">
+    <h2>Thank you</h2>
+    <p>Your registration has been received. It is switched on after we have checked it and called you on the number you gave. You will not be able to sign in until then.</p>
+    <p><a href="/owner">Go to the owner sign-in</a></p>
+  </section>
+  <p class="muted">Already registered? <a href="/owner">Sign in</a></p>
+</main>
+<script src="/register.js"></script>

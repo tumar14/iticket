@@ -61,7 +61,9 @@ export async function updateIncident(companyId, id, { status, note }) {
 export async function inboxCounts(companyId) {
   const { rows } = await pool.query(
     `SELECT (SELECT count(*) FROM incidents WHERE company_id = $1 AND status = 'open') AS incidents,
-            (SELECT count(*) FROM lost_property WHERE company_id = $1 AND status = 'open') AS "lostProperty"`,
+            (SELECT count(*) FROM lost_property WHERE company_id = $1 AND status = 'open') AS "lostProperty",
+            (SELECT count(*) FROM bus_faults WHERE company_id = $1 AND status <> 'resolved') AS faults,
+            (SELECT count(DISTINCT bus_id) FROM bus_faults WHERE company_id = $1 AND status <> 'resolved' AND severity = 'out_of_service') AS "busesOutOfService"`,
     [companyId],
   );
   return rows[0];

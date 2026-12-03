@@ -9,6 +9,12 @@ const conflict = (code, message) => new HttpError(409, code, message);
 const newToken = () => randomBytes(16).toString('base64url');
 
 // Staff must belong to the company, be active and have the matching role. Null means "nobody".
+async function checkRoute(db, companyId, routeId) {
+  if (routeId == null) return;
+  const r = await db.query('SELECT id FROM routes WHERE id = $1 AND company_id = $2 AND active', [routeId, companyId]);
+  if (!r.rows[0]) throw new HttpError(422, 'ROUTE_NOT_FOUND', 'No active route with that id');
+}
+
 async function checkCrew(db, companyId, { driverId, conductorId }) {
   for (const [id, role, code] of [[driverId, 'driver', 'DRIVER_NOT_FOUND'], [conductorId, 'conductor', 'CONDUCTOR_NOT_FOUND']]) {
     if (id == null) continue;
@@ -18,7 +24,7 @@ async function checkCrew(db, companyId, { driverId, conductorId }) {
 }
 
 const BUS_COLUMNS = `id, registration, make, model, year_of_manufacture AS "yearOfManufacture", seat_count AS "seatCount",
-                     standing_capacity AS "standingCapacity", layout, layout_columns AS "layoutColumns"`;
+                     standing_capacity AS "standingCapacity", layout, layout_columns AS "layoutColumns", route_id AS "routeId"`;
 
 function insertSeats(db, busId, grid) {
   return db.query(
@@ -29,17 +35,18 @@ function insertSeats(db, busId, grid) {
 }
 
 // Seats come either from a hand-drawn plan (seats: [{row, col}], numbered in reading order) or from a pattern and a count.
-export async function createBus(companyId, { registration, make = null, model = null, yearOfManufacture = null, seatCount, standingCapacity = 0, layout = DEFAULT_LAYOUT, seats = null, driverId = null, conductorId = null }) {
+export async function createBus(companyId, { registration, make = null, model = null, yearOfManufacture = null, seatCount, standingCapacity = 0, layout = DEFAULT_LAYOUT, seats = null, driverId = null, conductorId = null, routeId = null }) {
   try {
     return await withTransaction(async (db) => {
       await checkCrew(db, companyId, { driverId, conductorId });
+      await checkRoute(db, companyId, routeId);
       const grid = seats ? readingOrder(seats).map((s, i) => ({ seatNumber: i + 1, row: s.row, col: s.col })) : seatLayout(seatCount, layout);
       const { rows } = await db.query(
-        `INSERT INTO buses (company_id, registration, make, model, year_of_manufacture, seat_count, standing_capacity, layout, layout_columns, qr_token, driver_id, conductor_id)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+        `INSERT INTO buses (company_id, registration, make, model, year_of_manufacture, seat_count, standing_capacity, layout, layout_columns, qr_token, driver_id, conductor_id, route_id)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
          RETURNING ${BUS_COLUMNS}, driver_id AS "driverId", conductor_id AS "conductorId"`,
         [companyId, registration, make, model, yearOfManufacture, grid.length, standingCapacity, seats ? 'custom' : layout,
-          seats ? gridColumns(grid) : layoutColumns(layout), newToken(), driverId, conductorId],
+          seats ? gridColumns(grid) : layoutColumns(layout), newToken(), driverId, conductorId, routeId],
       );
       const bus = rows[0];
       // QR tokens are opaque identifiers for the bus or a seat; they never encode a fare.
@@ -57,10 +64,14 @@ export async function listBuses(companyId) {
     `SELECT b.id, b.registration, b.make, b.model, b.year_of_manufacture AS "yearOfManufacture", b.seat_count AS "seatCount",
             b.standing_capacity AS "standingCapacity", b.layout, b.active,
             b.driver_id AS "driverId", d.full_name AS "driverName", b.conductor_id AS "conductorId", c.full_name AS "conductorName",
+            b.route_id AS "routeId", r.name AS "routeName",
+            (SELECT count(*) FROM bus_faults f WHERE f.bus_id = b.id AND f.status <> 'resolved')::int AS "openFaults",
+            EXISTS (SELECT 1 FROM bus_faults f WHERE f.bus_id = b.id AND f.status <> 'resolved' AND f.severity = 'out_of_service') AS "outOfService",
             CASE WHEN p.bus_id IS NULL THEN NULL
                  ELSE '/bus-photo/' || b.qr_token || '?v=' || extract(epoch FROM p.updated_at)::bigint END AS "photoUrl"
        FROM buses b LEFT JOIN users d ON d.id = b.driver_id LEFT JOIN users c ON c.id = b.conductor_id
        LEFT JOIN bus_photos p ON p.bus_id = b.id
+       LEFT JOIN routes r ON r.id = b.route_id
       WHERE b.company_id = $1 ORDER BY b.registration`,
     [companyId],
   );
@@ -89,6 +100,16 @@ export async function setBusCrew(companyId, busId, { driverId, conductorId }) {
     if (!bus.rows[0]) throw new HttpError(404, 'BUS_NOT_FOUND', 'Bus not found');
     await checkCrew(db, companyId, { driverId, conductorId });
     await db.query('UPDATE buses SET driver_id = $2, conductor_id = $3 WHERE id = $1', [busId, driverId, conductorId]);
+  });
+}
+
+// The route the bus normally runs. Null clears it.
+export async function setBusRoute(companyId, busId, routeId) {
+  await withTransaction(async (db) => {
+    const bus = await db.query('SELECT id FROM buses WHERE id = $1 AND company_id = $2 FOR UPDATE', [busId, companyId]);
+    if (!bus.rows[0]) throw new HttpError(404, 'BUS_NOT_FOUND', 'Bus not found');
+    await checkRoute(db, companyId, routeId);
+    await db.query('UPDATE buses SET route_id = $2 WHERE id = $1', [busId, routeId]);
   });
 }
 
@@ -217,9 +238,10 @@ export async function deleteBus(companyId, busId) {
     if (!b.rows[0]) throw new HttpError(404, 'BUS_NOT_FOUND', 'Bus not found');
     const used = (await db.query(
       `SELECT (SELECT count(*) FROM trips WHERE bus_id = $1)::int AS trips,
-              (SELECT count(*) FROM incidents WHERE bus_id = $1)::int + (SELECT count(*) FROM lost_property WHERE bus_id = $1)::int AS reports`, [busId])).rows[0];
-    if (used.trips || used.reports) {
-      const parts = [used.trips && `${used.trips} ${used.trips === 1 ? 'trip' : 'trips'}`, used.reports && `${used.reports} ${used.reports === 1 ? 'report' : 'reports'}`].filter(Boolean).join(' and ');
+              (SELECT count(*) FROM incidents WHERE bus_id = $1)::int + (SELECT count(*) FROM lost_property WHERE bus_id = $1)::int AS reports,
+              (SELECT count(*) FROM bus_faults WHERE bus_id = $1)::int AS faults`, [busId])).rows[0];
+    if (used.trips || used.reports || used.faults) {
+      const parts = [used.trips && `${used.trips} ${used.trips === 1 ? 'trip' : 'trips'}`, used.reports && `${used.reports} ${used.reports === 1 ? 'report' : 'reports'}`, used.faults && `${used.faults} ${used.faults === 1 ? 'fault record' : 'fault records'}`].filter(Boolean).join(' and ');
       throw conflict('IN_USE', `Bus ${b.rows[0].registration} has ${parts} on record, so it cannot be deleted. Deactivate it instead; its history is kept.`);
     }
     await db.query('DELETE FROM buses WHERE id = $1', [busId]);

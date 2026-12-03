@@ -108,3 +108,16 @@ Never on the live server. `backend/scripts/demo-data.js` builds a small test com
 4. When finished, stop the server, drop the database and delete the file. To start again, make a new empty database and a new file.
 
 The script refuses to run with `NODE_ENV=production`, and refuses a database that already holds the test company.
+
+## New companies, approvals and suspensions
+
+Bus owners register themselves at `/register`. A new company is **pending** and its owner cannot sign in until you approve it. Run these on the server, as for the migrations above (the environment file supplies the database settings):
+
+```bash
+sudo -u iticket bash -c 'set -a; . /etc/iticket/iticket.env; set +a; cd /opt/iticket/backend && node scripts/company-status.js list'
+sudo -u iticket bash -c 'set -a; . /etc/iticket/iticket.env; set +a; cd /opt/iticket/backend && node scripts/company-status.js approve 7'
+```
+
+Before approving, phone the owner on the number they gave and ask to see their operating permit. `suspend <id>` signs the whole company out at once and stops its public seat pages; `reactivate <id>` turns it back on. Registration is limited to 5 attempts per hour per address.
+
+Each company only ever sees its own buses, staff, routes, fares, tickets and payments. Stop names, routes and fares are per company, so two companies can both have a "Mbabane" stop without affecting each other.

@@ -1,4 +1,5 @@
 import { pool, withTransaction } from './db.js';
+import { blockingFault } from './faults.js';
 import { HttpError } from './errors.js';
 import { quoteFare, orderedStops, computeChange, freeSeatIds } from './fare.js';
 
@@ -39,7 +40,7 @@ async function getTrip(db, tripId, companyId) {
 export async function startTrip(user, { busId, routeId, direction, driverId }) {
   try {
     return await withTransaction(async (db) => {
-      const bus = await db.query('SELECT id, driver_id, conductor_id FROM buses WHERE id = $1 AND company_id = $2 AND active', [busId, user.companyId]);
+      const bus = await db.query('SELECT b.id, b.registration, b.driver_id, b.conductor_id, b.route_id, r.name AS route_name FROM buses b LEFT JOIN routes r ON r.id = b.route_id WHERE b.id = $1 AND b.company_id = $2 AND b.active', [busId, user.companyId]);
       const route = await db.query('SELECT id FROM routes WHERE id = $1 AND company_id = $2 AND active', [routeId, user.companyId]);
       if (!bus.rows[0]) throw new HttpError(404, 'BUS_NOT_FOUND', 'Bus not found');
       if (!route.rows[0]) throw new HttpError(404, 'ROUTE_NOT_FOUND', 'Route not found');
@@ -47,6 +48,11 @@ export async function startTrip(user, { busId, routeId, direction, driverId }) {
       if (user.role === 'conductor' && assigned != null && assigned !== user.id) {
         throw new HttpError(403, 'NOT_ASSIGNED', 'This bus is assigned to another conductor');
       }
+      if (user.role === 'conductor' && bus.rows[0].route_id != null && bus.rows[0].route_id !== routeId) {
+        throw new HttpError(403, 'WRONG_ROUTE', `${bus.rows[0].registration} is assigned to route ${bus.rows[0].route_name}. Ask the owner to change it if the bus is running another route.`);
+      }
+      const fault = await blockingFault(db, busId);
+      if (fault) throw new HttpError(409, 'BUS_OUT_OF_SERVICE', `${bus.rows[0].registration} is out of service: ${fault.description}`);
       driverId = driverId ?? bus.rows[0].driver_id;
       if (driverId != null) {
         const d = await db.query(`SELECT id FROM users WHERE id = $1 AND company_id = $2 AND role = 'driver' AND active`, [driverId, user.companyId]);
@@ -273,6 +279,7 @@ export async function resolveSeatToken(qrToken) {
             t.id AS "tripId", t.company_id AS "companyId", t.route_id AS "routeId", t.direction
        FROM seats s JOIN buses b ON b.id = s.bus_id
        JOIN trips t ON t.bus_id = b.id AND t.status = 'active'
+       JOIN companies co ON co.id = t.company_id AND co.status = 'active'
       WHERE s.qr_token = $1`,
     [qrToken],
   );
@@ -306,6 +313,7 @@ async function resolveBusToken(busToken) {
   const { rows } = await pool.query(
     `SELECT b.id AS "busId", b.registration, b.layout_columns AS "layoutColumns", t.id AS "tripId", t.company_id AS "companyId", t.route_id AS "routeId", t.direction
        FROM buses b JOIN trips t ON t.bus_id = b.id AND t.status = 'active'
+       JOIN companies co ON co.id = t.company_id AND co.status = 'active'
       WHERE b.qr_token = $1 AND b.active`,
     [busToken],
   );

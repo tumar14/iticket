@@ -10,7 +10,7 @@ window.Setup = (function () {
   let routeForFares = null;
   let generation = 0;
 
-  const SECTIONS = [['buses', 'Buses'], ['staff', 'Staff'], ['stops', 'Stops'], ['routes', 'Routes'], ['fares', 'Fares']];
+  const SECTIONS = [['buses', 'Buses'], ['staff', 'Staff'], ['stops', 'Stops'], ['routes', 'Routes'], ['fares', 'Fares'], ['company', 'Company']];
 
   let fieldCount = 0;
   const field = (label, input) => {
@@ -101,6 +101,7 @@ window.Setup = (function () {
     try {
       const view = await PAGES[name]();
       if (mine === generation) body.replaceChildren(...view);
+      ctx.refreshCounts?.().catch(() => {});
     } catch (err) {
       if (mine === generation) ctx.say(err.message, 'err');
     }
@@ -172,9 +173,11 @@ window.Setup = (function () {
     const c = ctx.h('button', { type: 'button', className: `bus-card${b.active ? '' : ' off'}`, onclick: () => { busView = { name: 'bus', id: b.id }; go('buses'); } },
       thumb,
       ctx.h('div', { className: 'meta' },
-        ctx.h('strong', {}, b.registration, b.active ? '' : ctx.h('span', { className: 'pill warn', textContent: 'Deactivated' })),
+        ctx.h('strong', {}, b.registration, b.active ? '' : ctx.h('span', { className: 'pill warn', textContent: 'Deactivated' }),
+          b.outOfService ? ctx.h('span', { className: 'pill warn', textContent: 'Out of service' }) : b.openFaults ? ctx.h('span', { className: 'pill', textContent: `${b.openFaults} fault${b.openFaults === 1 ? '' : 's'}` }) : ''),
         ctx.h('span', { className: 'muted' }, busTitle(b) || 'Make and model not filled in'),
         ctx.h('span', {}, `${b.seatCount} seats${b.standingCapacity ? ` + ${b.standingCapacity} standing` : ''}`),
+        ctx.h('span', { className: b.routeName ? '' : 'muted' }, b.routeName ? `Route: ${b.routeName}` : 'No route assigned'),
         ctx.h('span', { className: crew ? '' : 'muted' }, crew || 'No driver or conductor assigned')));
     c.setAttribute('aria-label', `Open ${b.registration}`);
     return c;
@@ -197,6 +200,11 @@ window.Setup = (function () {
     return { driver: pick('driver', bus?.driverId), conductor: pick('conductor', bus?.conductorId) };
   };
   const idOrNull = (el) => (el.value ? Number(el.value) : null);
+  const routeSelect = (routes, current) => {
+    const el = select([['', '(no fixed route)'], ...routes.filter((r) => r.active || r.id === current).map((r) => [r.id, r.name])]);
+    el.value = current == null ? '' : String(current);
+    return el;
+  };
 
   const detailFields = (b = {}) => {
     const f = {
@@ -219,9 +227,10 @@ window.Setup = (function () {
   };
 
   async function busNew() {
-    const staff = await ctx.api('GET', '/admin/staff');
+    const [staff, routes] = await Promise.all([ctx.api('GET', '/admin/staff'), ctx.api('GET', '/admin/routes')]);
     const f = detailFields();
     const crew = crewSelects(staff);
+    const route = routeSelect(routes, null);
     let photo = null;
     const editor = SeatEditor.create({ h: ctx.h });
     const count = input({ type: 'number', min: 1, max: 100, value: '15' });
@@ -236,7 +245,7 @@ window.Setup = (function () {
       const seats = editor.getSeats();
       if (!f.registration.value.trim()) throw new Error('Enter the bus registration number');
       if (!seats.length) throw new Error('Draw at least one seat');
-      const bus = await ctx.api('POST', '/admin/buses', { ...f.values(), driverId: idOrNull(crew.driver), conductorId: idOrNull(crew.conductor), seats });
+      const bus = await ctx.api('POST', '/admin/buses', { ...f.values(), driverId: idOrNull(crew.driver), conductorId: idOrNull(crew.conductor), routeId: idOrNull(route), seats });
       let note = 'Bus added. Print its seat QR codes from the Seat plan section below.';
       if (photo) {
         try { await ctx.upload('PUT', `/admin/buses/${bus.id}/photo`, photo); } catch (err) { note = `Bus added, but the photo was not saved (${err.message}). You can add it again below.`; }
@@ -252,8 +261,8 @@ window.Setup = (function () {
       head('Add a bus', toList()),
       ctx.h('div', { className: 'two-col' },
         card('Details', ...f.nodes),
-        card('Driver and conductor', ctx.h('p', { className: 'muted' }, 'Optional. A bus with an assigned conductor can only be started by that conductor (owners can always start it). Add people under Staff first.'),
-          field('Driver', crew.driver), field('Conductor', crew.conductor))),
+        card('Route and crew', ctx.h('p', { className: 'muted' }, 'Optional. Conductors can only start trips on the route assigned to the bus, and a bus with an assigned conductor can only be started by that conductor (owners can always start it). Add people under Staff first.'),
+          field('Route', route), field('Driver', crew.driver), field('Conductor', crew.conductor))),
       card('Photo of the bus', ctx.h('p', { className: 'muted' }, 'Optional. Shown to you and to passengers who scan the door code. It is shrunk on this device before it is sent.'), preview),
       card('Seats',
         ctx.h('p', { className: 'muted' }, 'Choose how many seats and a starting layout, then adjust: remove a seat from any row, or add rows.'),
@@ -265,7 +274,7 @@ window.Setup = (function () {
   }
 
   async function busPage(id) {
-    const [buses, seatData, staff] = await Promise.all([ctx.api('GET', '/admin/buses'), ctx.api('GET', `/admin/buses/${id}/seats`), ctx.api('GET', '/admin/staff')]);
+    const [buses, seatData, staff, routes, faults] = await Promise.all([ctx.api('GET', '/admin/buses'), ctx.api('GET', `/admin/buses/${id}/seats`), ctx.api('GET', '/admin/staff'), ctx.api('GET', '/admin/routes'), ctx.api('GET', `/admin/buses/${id}/faults`)]);
     const bus = buses.find((b) => b.id === id);
     if (!bus) { busView = { name: 'list' }; return busesList(); }
     const back = button('Back to buses', () => { busView = { name: 'list' }; go('buses'); }, 'secondary');
@@ -275,11 +284,12 @@ window.Setup = (function () {
     details.onsubmit = (e) => { e.preventDefault(); run(async () => { await ctx.api('PUT', `/admin/buses/${id}`, f.values()); await refresh(); ctx.say('Details saved', 'ok'); }); };
 
     const crew = crewSelects(staff, bus);
-    const crewCard = card('Driver and conductor',
-      ctx.h('p', { className: 'muted' }, 'A bus with an assigned conductor can only be started by that conductor (owners can always start it).'),
-      field('Driver', crew.driver), field('Conductor', crew.conductor),
+    const route = routeSelect(routes, bus.routeId);
+    const crewCard = card('Route and crew',
+      ctx.h('p', { className: 'muted' }, 'Conductors can only start trips on the route assigned here, and a bus with an assigned conductor can only be started by that conductor. Owners can always start any bus on any route.'),
+      field('Route', route), field('Driver', crew.driver), field('Conductor', crew.conductor),
       ctx.h('div', { className: 'inline-actions' },
-        button('Save crew', () => run(async () => { await ctx.api('PUT', `/admin/buses/${id}/crew`, { driverId: idOrNull(crew.driver), conductorId: idOrNull(crew.conductor) }); await refresh(); ctx.say(`Crew saved for ${bus.registration}`, 'ok'); })),
+        button('Save route and crew', () => run(async () => { await ctx.api('PUT', `/admin/buses/${id}/route`, { routeId: idOrNull(route) }); await ctx.api('PUT', `/admin/buses/${id}/crew`, { driverId: idOrNull(crew.driver), conductorId: idOrNull(crew.conductor) }); await refresh(); ctx.say(`Saved for ${bus.registration}`, 'ok'); })),
         button('Manage staff', () => go('staff'), 'secondary')));
 
     const photoCard = card('Photo of the bus', photoPicker({
@@ -322,8 +332,61 @@ window.Setup = (function () {
       head(`${bus.registration}${bus.active ? '' : ' (deactivated)'}`, back),
       ctx.h('p', { className: 'muted' }, `${busTitle(bus) || 'Make and model not filled in'} | ${bus.seatCount} seats`),
       ctx.h('div', { className: 'two-col' }, card('Details', details), crewCard),
-      photoCard, planCard, status,
+      faultsCard(bus, faults), photoCard, planCard, status,
     ];
+  }
+
+  // ---------- bus faults ----------
+
+  const FAULT_STATUS = { open: 'Open', in_repair: 'Being repaired', resolved: 'Resolved' };
+  const SEVERITY = { minor: 'Minor: the bus can still run', out_of_service: 'Out of service: the bus cannot start trips' };
+  const when = (iso) => new Date(iso).toLocaleString([], { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+
+  function faultHistory(f) {
+    return ctx.h('details', {}, ctx.h('summary', {}, `History (${f.updates.length})`),
+      ctx.h('ul', { className: 'fault-history' }, f.updates.map((u) => ctx.h('li', {}, `${when(u.at)}: ${FAULT_STATUS[u.status]}${u.severity === 'out_of_service' ? ', out of service' : ''}${u.note ? `. ${u.note}` : ''}${u.by ? ` (${u.by})` : ''}`))));
+  }
+
+  function faultItem(f) {
+    const header = ctx.h('div', { className: 'fault-head' },
+      ctx.h('span', { className: `pill ${f.severity === 'out_of_service' ? 'warn' : ''}`, textContent: f.severity === 'out_of_service' ? 'Out of service' : 'Minor' }),
+      ctx.h('span', { className: `pill ${f.status === 'resolved' ? 'ok' : ''}`, textContent: FAULT_STATUS[f.status] }),
+      ctx.h('span', { className: 'muted', textContent: `Reported ${when(f.createdAt)}${f.reportedBy ? ` by ${f.reportedBy}` : ''}${f.resolvedAt ? `, resolved ${when(f.resolvedAt)}` : ''}` }));
+    const box = ctx.h('div', { className: 'fault-item' }, header, ctx.h('p', {}, f.description));
+    if (f.status !== 'resolved') {
+      const status = select(Object.entries(FAULT_STATUS), f.status);
+      const severity = select(Object.entries(SEVERITY), f.severity);
+      const note = input({ maxLength: 1000, placeholder: 'Note (for example: at the garage, parts ordered)' });
+      box.append(
+        ctx.h('div', { className: 'row' }, field('Status', status), field('How serious', severity)),
+        field('Note', note),
+        button('Save update', () => run(async () => {
+          await ctx.api('PUT', `/admin/faults/${f.id}`, { status: status.value, severity: severity.value, note: optText(note.value) ?? undefined });
+          await refresh();
+        }, 'Fault updated')));
+    } else {
+      box.append(button('Reopen', () => run(async () => { await ctx.api('PUT', `/admin/faults/${f.id}`, { status: 'open', note: 'Reopened' }); await refresh(); }), 'secondary'));
+    }
+    box.append(faultHistory(f));
+    return box;
+  }
+
+  function faultsCard(bus, faults) {
+    const active = faults.filter((f) => f.status !== 'resolved');
+    const done = faults.filter((f) => f.status === 'resolved');
+    const severity = select(Object.entries(SEVERITY), 'minor');
+    const description = ctx.h('textarea', { maxLength: 1000, rows: 3, placeholder: 'What is wrong? For example: gearbox slipping, front tyre worn, cracked windscreen' });
+    const form = ctx.h('div', {}, field('How serious', severity), field('What is wrong', description),
+      button('Report fault', () => run(async () => {
+        if (!description.value.trim()) throw new Error('Describe the fault');
+        await ctx.api('POST', `/admin/buses/${bus.id}/faults`, { severity: severity.value, description: description.value.trim() });
+        await refresh();
+      }, 'Fault reported')));
+    return card('Faults',
+      bus.outOfService ? ctx.h('p', {}, ctx.h('span', { className: 'pill warn', textContent: 'Out of service' }), ' This bus cannot start trips until the fault is resolved.') : ctx.h('p', { className: 'muted' }, active.length ? 'The bus can still run. Update the faults below as they are repaired.' : 'No open faults.'),
+      ...active.map(faultItem),
+      ctx.h('details', {}, ctx.h('summary', {}, 'Report a new fault'), form),
+      done.length ? ctx.h('details', {}, ctx.h('summary', {}, `Resolved faults (${done.length})`), ...done.map(faultItem)) : '');
   }
 
   async function showQr(busId) {
@@ -518,6 +581,34 @@ window.Setup = (function () {
 
   // ---------- fares ----------
 
+  // The fare in force for a pair of stops, taken from its rules (newest start that has begun and not ended).
+  function inForce(fares, a, b) {
+    const now = Date.now();
+    const pair = fares.filter((f) => (f.stopAId === a && f.stopBId === b) || (f.stopAId === b && f.stopBId === a));
+    return pair.filter((f) => new Date(f.effectiveFrom) <= now && (!f.effectiveTo || new Date(f.effectiveTo) > now))
+      .sort((x, y) => new Date(y.effectiveFrom) - new Date(x.effectiveFrom))[0] ?? null;
+  }
+
+  // Corrects the amount of a fare nobody has paid yet. The server refuses once tickets were sold at it.
+  function fixButton(route, f) {
+    const box = ctx.h('span', { className: 'confirm-delete' });
+    const idle = () => box.replaceChildren(button('Fix amount', ask, 'secondary'));
+    function ask() {
+      const amount = input({ type: 'number', min: 0, step: '0.01', value: (f.amountCents / 100).toFixed(2), className: 'fare-input' });
+      box.replaceChildren(amount,
+        button('Save', async () => {
+          try {
+            await ctx.api('PUT', `/admin/routes/${route.id}/fares/${f.id}`, { amountCents: cents(amount.value) });
+            await refresh();
+            ctx.say('Fare corrected', 'ok');
+          } catch (err) { ctx.say(err.message, 'err'); idle(); }
+        }),
+        button('Cancel', idle, 'secondary'));
+    }
+    idle();
+    return box;
+  }
+
   async function faresPage() {
     const routes = await ctx.api('GET', '/admin/routes');
     if (!routes.length) return [card('Fares', ctx.h('p', { className: 'muted' }, 'Create a route first.'))];
@@ -527,32 +618,117 @@ window.Setup = (function () {
 
     const picker = select(routes.map((r) => [r.id, r.name]), route.id);
     picker.onchange = () => { routeForFares = Number(picker.value); refresh(); };
-    const a = select(route.stops.map((s) => [s.stopId, s.name]));
-    const b = select(route.stops.map((s) => [s.stopId, s.name]), route.stops[route.stops.length - 1].stopId);
-    const amount = input({ type: 'number', min: 0, step: '0.01', required: true });
-    const from = input({ type: 'datetime-local' });
-    const form = ctx.h('form', {},
-      ctx.h('div', { className: 'row' }, field('From stop', a), field('To stop', b)),
-      ctx.h('div', { className: 'row' }, field('Fare (E)', amount), field('Starts (leave empty for now)', from)),
-      ctx.h('p', { className: 'muted' }, 'A fare works in both directions. Setting a new fare for the same two stops keeps the old one as history. Check fares against the approved tariff before using them.'),
-      ctx.h('button', { type: 'submit', textContent: 'Save fare' }));
-    form.onsubmit = (e) => {
+
+    // The fare table: one box per pair of stops, in route order. Change any boxes and save them all together.
+    const stops = route.stops;
+    const originals = new Map();
+    const boxes = new Map();
+    const status = ctx.h('span', { className: 'muted' });
+    const grid = ctx.h('table', { className: 'fare-matrix' });
+    const head = ctx.h('tr', {}, ctx.h('th', {}, 'From \\ To'), ...stops.slice(1).map((s) => ctx.h('th', {}, s.name)));
+    const body = stops.slice(0, -1).map((from, i) => ctx.h('tr', {}, ctx.h('th', {}, from.name), ...stops.slice(1).map((to, j) => {
+      if (j + 1 <= i) return ctx.h('td', { className: 'none' });
+      const f = inForce(fares, from.stopId, to.stopId);
+      const key = `${from.stopId}-${to.stopId}`;
+      const start = f ? (f.amountCents / 100).toFixed(2) : '';
+      const box = input({ type: 'number', min: 0, step: '0.01', value: start, className: 'fare-input', placeholder: '-' });
+      box.setAttribute('aria-label', `Fare from ${from.name} to ${to.name}`);
+      box.oninput = () => { box.classList.toggle('changed', box.value !== start); changed(); };
+      originals.set(key, start);
+      boxes.set(key, { box, from, to });
+      return ctx.h('td', {}, box);
+    })));
+    grid.replaceChildren(ctx.h('thead', {}, head), ctx.h('tbody', {}, body));
+    const changed = () => {
+      const n = [...boxes.entries()].filter(([k, b]) => b.box.value !== originals.get(k)).length;
+      status.textContent = n ? `${n} changed` : '';
+      save.disabled = !n;
+    };
+    const starts = input({ type: 'datetime-local' });
+    const save = button('Save changed fares', () => run(async () => {
+      const list = [];
+      for (const [key, { box, from, to }] of boxes) {
+        if (box.value === originals.get(key)) continue;
+        if (box.value === '') throw new Error(`The fare from ${from.name} to ${to.name} was cleared. To remove a fare use Delete in the list below.`);
+        list.push({ stopAId: from.stopId, stopBId: to.stopId, amountCents: cents(box.value) });
+      }
+      if (!list.length) return;
+      await ctx.api('POST', `/admin/routes/${route.id}/fares/bulk`, { fares: list, effectiveFrom: starts.value ? new Date(starts.value).toISOString() : undefined });
+      await refresh();
+      ctx.say(`${list.length} fare${list.length === 1 ? '' : 's'} saved`, 'ok');
+    }));
+    save.disabled = true;
+
+    const day = (iso) => (iso ? new Date(iso).toLocaleString() : '-');
+    return [
+      card('Fares', field('Route', picker),
+        ctx.h('p', { className: 'muted' }, 'Type the fare in emalangeni for each pair of stops. A fare works in both directions. Changing a fare keeps the old one as history. Check fares against the approved tariff before using them.'),
+        ctx.h('div', { className: 'scroll' }, grid),
+        field('New fares start (leave empty for now)', starts),
+        ctx.h('div', { className: 'inline-actions' }, save, status)),
+      card('Fare history', table(['Between', 'Fare', 'Starts', 'Ends', ''], fares.map((f) => [`${f.stopA} and ${f.stopB}`, ctx.money(f.amountCents), day(f.effectiveFrom), f.effectiveTo ? day(f.effectiveTo) : 'In force',
+        ctx.h('div', { className: 'inline-actions' }, fixButton(route, f),
+          deleteButton(`the ${ctx.money(f.amountCents)} fare for ${f.stopA} and ${f.stopB}`, () => ctx.api('DELETE', `/admin/routes/${route.id}/fares/${f.id}`), refresh))])),
+      ctx.h('p', { className: 'muted' }, 'Fix amount and Delete only work on fares nobody has paid. Once tickets were sold at a fare it stays as history; set a new fare instead. Deleting the newest fare for two stops puts the one before it back in force.'))];
+  }
+
+  // ---------- company and my account ----------
+
+  async function companyPage() {
+    const [co, me] = await Promise.all([ctx.api('GET', '/admin/company'), ctx.api('GET', '/admin/me')]);
+
+    const name = input({ maxLength: 100, required: true, value: co.name });
+    const permit = input({ maxLength: 60, value: co.permitNumber ?? '' });
+    const address = input({ maxLength: 300, value: co.address ?? '' });
+    const phone = input({ maxLength: 30, value: co.contactPhone ?? '' });
+    const email = input({ type: 'email', maxLength: 200, value: co.contactEmail ?? '' });
+    const companyForm = ctx.h('form', {}, field('Company name', name), field('Operating permit number', permit), field('Address', address),
+      ctx.h('div', { className: 'row' }, field('Contact phone', phone), field('Contact email', email)),
+      ctx.h('button', { type: 'submit', textContent: 'Save company details' }));
+    companyForm.onsubmit = (e) => {
       e.preventDefault();
       run(async () => {
-        if (a.value === b.value) throw new Error('Choose two different stops');
-        await ctx.api('POST', `/admin/routes/${route.id}/fares`, {
-          stopAId: Number(a.value), stopBId: Number(b.value), amountCents: cents(amount.value),
-          effectiveFrom: from.value ? new Date(from.value).toISOString() : undefined,
-        });
+        await ctx.api('PUT', '/admin/company', { name: name.value.trim(), permitNumber: optText(permit.value) ?? undefined, address: optText(address.value) ?? undefined, contactPhone: optText(phone.value) ?? undefined, contactEmail: optText(email.value) ?? undefined });
         await refresh();
-      }, 'Fare saved');
+        ctx.say('Company details saved', 'ok');
+      });
     };
-    const day = (iso) => (iso ? new Date(iso).toLocaleString() : '-');
-    return [card('Fares', field('Route', picker),
-      table(['Between', 'Fare', 'Starts', 'Ends', ''], fares.map((f) => [`${f.stopA} and ${f.stopB}`, ctx.money(f.amountCents), day(f.effectiveFrom), f.effectiveTo ? day(f.effectiveTo) : 'In force',
-        deleteButton(`the ${ctx.money(f.amountCents)} fare for ${f.stopA} and ${f.stopB}`, () => ctx.api('DELETE', `/admin/routes/${route.id}/fares/${f.id}`), refresh)])),
-      ctx.h('p', { className: 'muted' }, 'A fare can be deleted only if no ticket was sold at it. Deleting the newest fare for two stops puts the one before it back in force.'),
-      ctx.h('h3', {}, 'Set a fare'), form)];
+
+    const myName = input({ maxLength: 100, required: true, value: me.fullName });
+    const myEmail = input({ type: 'email', maxLength: 200, value: me.email ?? '' });
+    const myPhone = input({ maxLength: 30, value: me.phone ?? '' });
+    const meForm = ctx.h('form', {}, field('Your full name', myName), ctx.h('div', { className: 'row' }, field('Email (you sign in with it)', myEmail), field('Phone', myPhone)),
+      ctx.h('button', { type: 'submit', textContent: 'Save my details' }));
+    meForm.onsubmit = (e) => {
+      e.preventDefault();
+      run(async () => {
+        await ctx.api('PUT', '/admin/me', { fullName: myName.value.trim(), email: optText(myEmail.value) ?? undefined, phone: optText(myPhone.value) ?? undefined });
+        await refresh();
+        ctx.say('Your details are saved', 'ok');
+      });
+    };
+
+    const current = input({ type: 'password', autocomplete: 'current-password', maxLength: 200 });
+    const next = input({ type: 'password', autocomplete: 'new-password', minLength: 10, maxLength: 200 });
+    const again = input({ type: 'password', autocomplete: 'new-password', minLength: 10, maxLength: 200 });
+    const pwForm = ctx.h('form', {}, field('Current password', current), field('New password (at least 10 characters)', next), field('Repeat the new password', again),
+      ctx.h('p', { className: 'muted' }, 'Other devices where you are signed in are signed out.'),
+      ctx.h('button', { type: 'submit', textContent: 'Change password' }));
+    pwForm.onsubmit = (e) => {
+      e.preventDefault();
+      run(async () => {
+        if (next.value !== again.value) throw new Error('The two new passwords are not the same');
+        await ctx.api('PUT', '/admin/me/password', { currentPassword: current.value, newPassword: next.value });
+        current.value = ''; next.value = ''; again.value = '';
+      }, 'Password changed');
+    };
+
+    return [
+      head('Company', ctx.h('span', { className: `pill ${co.status === 'active' ? 'ok' : 'warn'}`, textContent: co.status === 'active' ? 'Active' : co.status })),
+      ctx.h('p', { className: 'muted' }, 'Your company is separate from every other company on iTicket: only you and your staff can see your buses, routes, fares, tickets and payments.'),
+      ctx.h('div', { className: 'two-col' }, card('Company details', companyForm), card('Your details', meForm)),
+      card('Change your password', pwForm),
+    ];
   }
 
   const PAGES = {
@@ -561,6 +737,7 @@ window.Setup = (function () {
     stops: stopsPage,
     routes: routesPage,
     fares: faresPage,
+    company: companyPage,
   };
 
   return {

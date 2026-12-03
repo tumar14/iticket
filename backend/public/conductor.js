@@ -458,7 +458,7 @@ async function afterLogin() {
   const o = await api('GET', '/setup-options');
   if (o.activeTripId) { await openTrip(o.activeTripId); state.mobileMoney = !!o.mobileMoney; save(); render(); sync(); return; }
   startOptions = o;
-  options($('bus'), o.buses.map((b) => [b.id, b.registration]));
+  options($('bus'), o.buses.map((b) => [b.id, b.label ?? b.registration]));
   options($('route'), o.routes.map((r) => [r.id, r.name]));
   state.mobileMoney = !!o.mobileMoney;
   save();
@@ -467,10 +467,11 @@ async function afterLogin() {
   render();
 }
 
-// Pre-selects the chosen bus's usual driver; the conductor can change it before starting.
+// Pre-selects the chosen bus's usual driver and route; the conductor can change the driver before starting.
 function useBusDriver() {
   const bus = startOptions?.buses.find((b) => b.id === Number($('bus').value));
   $('driver').value = bus?.driverId ? String(bus.driverId) : '';
+  if (bus?.routeId) $('route').value = String(bus.routeId);
 }
 $('bus').addEventListener('change', useBusDriver);
 
@@ -525,10 +526,24 @@ function renderReportPending() {
 function closeReportForms() {
   $('incidentForm').classList.add('hidden');
   $('foundForm').classList.add('hidden');
+  $('faultForm').classList.add('hidden');
 }
 
 $('repIncidentBtn').addEventListener('click', () => { closeReportForms(); $('incidentForm').classList.remove('hidden'); $('incText').focus(); });
 $('repFoundBtn').addEventListener('click', () => { closeReportForms(); $('foundForm').classList.remove('hidden'); $('fndText').focus(); });
+$('repFaultBtn').addEventListener('click', () => { closeReportForms(); $('faultForm').classList.remove('hidden'); $('fltText').focus(); });
+$('fltCancel').addEventListener('click', closeReportForms);
+$('faultForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  try {
+    await api('POST', `/trips/${state.trip.id}/faults`, { severity: $('fltSeverity').value, description: $('fltText').value.trim() });
+    $('faultForm').reset();
+    closeReportForms();
+    say('Fault sent to the owner.', 'ok');
+  } catch (err) {
+    say(err instanceof Offline ? 'No connection. Phone the owner to report the fault.' : err.message, 'err');
+  }
+});
 $('incCancel').addEventListener('click', closeReportForms);
 $('fndCancel').addEventListener('click', closeReportForms);
 

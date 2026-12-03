@@ -158,14 +158,16 @@ export async function setupOptions(user) {
   const [buses, routes, active, drivers] = await Promise.all([
     // A conductor only sees buses with no assigned conductor, or assigned to them.
     pool.query(
-      `SELECT id, registration, driver_id AS "driverId" FROM buses
-        WHERE company_id = $1 AND active AND ($2::text <> 'conductor' OR conductor_id IS NULL OR conductor_id = $3::bigint)
-        ORDER BY registration`,
+      `SELECT b.id, b.registration, b.driver_id AS "driverId", b.route_id AS "routeId",
+              EXISTS (SELECT 1 FROM bus_faults f WHERE f.bus_id = b.id AND f.status <> 'resolved' AND f.severity = 'out_of_service') AS "outOfService"
+         FROM buses b
+        WHERE b.company_id = $1 AND b.active AND ($2::text <> 'conductor' OR b.conductor_id IS NULL OR b.conductor_id = $3::bigint)
+        ORDER BY b.registration`,
       [companyId, user.role, user.id],
     ),
     pool.query('SELECT id, name FROM routes WHERE company_id = $1 AND active ORDER BY name', [companyId]),
     pool.query("SELECT id FROM trips WHERE company_id = $1 AND conductor_id = $2 AND status = 'active' LIMIT 1", [companyId, user.id]),
     pool.query("SELECT id, full_name AS \"fullName\" FROM users WHERE company_id = $1 AND role = 'driver' AND active ORDER BY full_name", [companyId]),
   ]);
-  return { buses: buses.rows, routes: routes.rows, drivers: drivers.rows, activeTripId: active.rows[0]?.id ?? null };
+  return { buses: buses.rows.map((b) => ({ ...b, label: b.outOfService ? `${b.registration} (out of service)` : b.registration })), routes: routes.rows, drivers: drivers.rows, activeTripId: active.rows[0]?.id ?? null };
 }

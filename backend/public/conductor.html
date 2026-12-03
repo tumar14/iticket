@@ -60,6 +60,7 @@
         <button id="repIncidentBtn" class="secondary" type="button">Report an incident</button>
         <button id="repFoundBtn" class="secondary" type="button">Log a found item</button>
       </div>
+      <button id="repFaultBtn" class="secondary" type="button">Report a bus fault</button>
       <p id="repPending" class="muted"></p>
       <form id="incidentForm" class="hidden">
         <label for="incKind">What happened?</label>
@@ -71,6 +72,17 @@
         <textarea id="incText" rows="3" maxlength="1000" required></textarea>
         <label class="check"><input id="incPos" type="checkbox" checked> Include the bus's last known position</label>
         <div class="row"><button type="submit">Send report</button><button id="incCancel" class="secondary" type="button">Cancel</button></div>
+      </form>
+      <form id="faultForm" class="hidden">
+        <label for="fltSeverity">How serious?</label>
+        <select id="fltSeverity">
+          <option value="minor">Minor: the bus can keep running</option>
+          <option value="out_of_service">Out of service: the bus cannot run</option>
+        </select>
+        <label for="fltText">What is wrong?</label>
+        <textarea id="fltText" rows="3" maxlength="1000" required></textarea>
+        <p class="muted">This goes straight to the owner, so it needs a connection. If there is none, phone the owner.</p>
+        <div class="row"><button type="submit">Send to the owner</button><button id="fltCancel" class="secondary" type="button">Cancel</button></div>
       </form>
       <form id="foundForm" class="hidden">
         <label for="fndText">What was found?</label>

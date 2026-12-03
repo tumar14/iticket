@@ -65,6 +65,8 @@ class _StartScreenState extends State<StartScreen> {
                     _bus = v;
                     // Pre-select the bus's usual driver; the conductor can change it.
                     _driver = o.buses.where((b) => b.id == v).map((b) => b.defaultDriverId).firstOrNull;
+                    // And the route the bus is assigned to: conductors can only start that one.
+                    _route = o.buses.where((b) => b.id == v).map((b) => b.defaultRouteId).firstOrNull ?? _route;
                   }),
                 ),
                 const SizedBox(height: 12),
@@ -80,6 +82,7 @@ class _StartScreenState extends State<StartScreen> {
                 ),
                 const SizedBox(height: 12),
                 DropdownButtonFormField<int>(
+                  key: ValueKey('route-$_bus'),
                   initialValue: _route,
                   decoration: const InputDecoration(labelText: 'Route', border: OutlineInputBorder()),
                   items: [for (final NamedItem r in o.routes) DropdownMenuItem(value: r.id, child: Text(r.label))],

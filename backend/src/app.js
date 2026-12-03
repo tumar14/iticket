@@ -7,6 +7,8 @@ import { publicBaseUrl, seatQrSvg } from './qr.js';
 import * as admin from './admin.js';
 import * as buses from './buses.js';
 import * as staff from './staff.js';
+import * as company from './company.js';
+import * as faults from './faults.js';
 import * as inbox from './inbox.js';
 import * as mm from './mobilemoney.js';
 import * as reports from './reports.js';
@@ -30,7 +32,7 @@ export function parseTileUrl(value) {
   return { url: value, origin: u.origin };
 }
 
-export function createApp({ loginLimit = 10, publicLimit = 60, lostLimit = 10 } = {}) {
+export function createApp({ loginLimit = 10, publicLimit = 60, lostLimit = 10, registerLimit = 5 } = {}) {
   const mapTiles = parseTileUrl(process.env.MAP_TILE_URL);
   const app = express();
   app.disable('x-powered-by');
@@ -53,6 +55,7 @@ export function createApp({ loginLimit = 10, publicLimit = 60, lostLimit = 10 } 
   app.get('/lost/:token', page('lost.html'));
   app.get('/conductor', page('conductor.html'));
   app.get('/owner', page('owner.html'));
+  app.get('/register', page('register.html'));
   // Browser build of the QR generator, served from our own origin so passengers' phones draw ticket codes locally.
   app.get('/vendor/qrcode.js', (_req, res) => res.sendFile(fileURLToPath(new URL('../node_modules/qrcode-generator/dist/qrcode.js', import.meta.url))));
   app.get('/shared/fare.js', (_req, res) => res.sendFile(fileURLToPath(new URL('./fare.js', import.meta.url))));
@@ -258,7 +261,7 @@ export function createApp({ loginLimit = 10, publicLimit = 60, lostLimit = 10 } 
       ? { seatCount: v.int(b.seatCount, 'seatCount', { min: 1, max: 100 }), layout: v.oneOf(b.layout ?? DEFAULT_LAYOUT, 'layout', LAYOUTS) }
       : { seats: seatPlan(b) };
     res.status(201).json(await buses.createBus(req.user.companyId, {
-      ...busDetails(b), ...plan, driverId: v.optionalId(b.driverId, 'driverId'), conductorId: v.optionalId(b.conductorId, 'conductorId'),
+      ...busDetails(b), ...plan, driverId: v.optionalId(b.driverId, 'driverId'), conductorId: v.optionalId(b.conductorId, 'conductorId'), routeId: v.optionalId(b.routeId, 'routeId'),
     }));
   });
   adm.put('/buses/:id', async (req, res) => {
@@ -293,6 +296,13 @@ export function createApp({ loginLimit = 10, publicLimit = 60, lostLimit = 10 } 
       conductorId: v.optionalId(b.conductorId, 'conductorId'),
     });
     res.status(204).end();
+  });
+  adm.put('/buses/:id/route', async (req, res) => {
+    await buses.setBusRoute(req.user.companyId, v.id(req.params.id, 'id'), v.optionalId(v.body(req).routeId, 'routeId'));
+    res.status(204).end();
+  });
+  adm.get('/buses/:id/faults', async (req, res) => {
+    res.json(await faults.listFaults(req.user.companyId, 'all', v.id(req.params.id, 'id')));
   });
   adm.put('/buses/:id/active', async (req, res) => {
     const b = v.body(req);
@@ -376,6 +386,26 @@ export function createApp({ loginLimit = 10, publicLimit = 60, lostLimit = 10 } 
     }));
   });
 
+  const fareAmount = (b, name) => v.cents(b[name], name);
+  adm.post('/routes/:id/fares/bulk', async (req, res) => {
+    const b = v.body(req);
+    if (!Array.isArray(b.fares) || b.fares.length < 1 || b.fares.length > 400) throw new HttpError(400, 'BAD_INPUT', 'fares: provide 1 to 400 fares');
+    const seen = new Set();
+    const list = b.fares.map((f, i) => {
+      const stopAId = v.id(f?.stopAId, `fares[${i}].stopAId`);
+      const stopBId = v.id(f?.stopBId, `fares[${i}].stopBId`);
+      if (stopAId === stopBId) throw new HttpError(400, 'BAD_INPUT', `fares[${i}]: the two stops must differ`);
+      const key = [stopAId, stopBId].sort().join('-');
+      if (seen.has(key)) throw new HttpError(400, 'BAD_INPUT', `fares[${i}]: this pair of stops appears twice`);
+      seen.add(key);
+      return { stopAId, stopBId, amountCents: fareAmount(f, 'amountCents') };
+    });
+    res.status(201).json(await admin.setFares(req.user.companyId, v.id(req.params.id, 'id'), list, v.optionalDate(b.effectiveFrom, 'effectiveFrom')));
+  });
+  adm.put('/routes/:id/fares/:fareId', async (req, res) => {
+    await admin.correctFare(req.user.companyId, v.id(req.params.id, 'id'), v.id(req.params.fareId, 'fareId'), fareAmount(v.body(req), 'amountCents'));
+    res.status(204).end();
+  });
   adm.get('/fleet', async (req, res) => res.json(await tracking.fleetOverview(req.user.companyId)));
   adm.get('/reports/revenue', async (req, res) => {
     const to = v.optionalDate(req.query.to, 'to') ?? new Date();
@@ -387,7 +417,7 @@ export function createApp({ loginLimit = 10, publicLimit = 60, lostLimit = 10 } 
   const statusFilter = (req, allowed) => (req.query.status == null ? null : v.oneOf(req.query.status, 'status', allowed));
   adm.get('/inbox-counts', async (req, res) => {
     const c = await inbox.inboxCounts(req.user.companyId);
-    res.json({ incidents: Number(c.incidents), lostProperty: Number(c.lostProperty) });
+    res.json({ incidents: Number(c.incidents), lostProperty: Number(c.lostProperty), faults: Number(c.faults), busesOutOfService: Number(c.busesOutOfService) });
   });
   adm.get('/incidents', async (req, res) => res.json(await inbox.listIncidents(req.user.companyId, statusFilter(req, [...inbox.INCIDENT_STATUSES, 'active']))));
   adm.put('/incidents/:id', async (req, res) => {
@@ -457,7 +487,78 @@ export function createApp({ loginLimit = 10, publicLimit = 60, lostLimit = 10 } 
     await staff.setStaffActive(req.user.companyId, v.id(req.params.id, 'id'), b.active);
     res.status(204).end();
   });
+  const FAULT_BODY = (b) => ({
+    severity: v.oneOf(b.severity, 'severity', faults.FAULT_SEVERITIES),
+    description: v.text(b.description, 'description', { required: true, max: 1000 }),
+  });
+  adm.get('/faults', async (req, res) => {
+    res.json(await faults.listFaults(req.user.companyId, v.oneOf(req.query.status ?? 'active', 'status', faults.FAULT_FILTERS)));
+  });
+  adm.post('/buses/:id/faults', async (req, res) => {
+    res.status(201).json(await faults.reportFault(req.user, v.id(req.params.id, 'id'), FAULT_BODY(v.body(req))));
+  });
+  adm.put('/faults/:id', async (req, res) => {
+    const b = v.body(req);
+    res.json(await faults.updateFault(req.user, v.id(req.params.id, 'id'), {
+      status: b.status == null ? null : v.oneOf(b.status, 'status', faults.FAULT_STATUSES),
+      severity: b.severity == null ? null : v.oneOf(b.severity, 'severity', faults.FAULT_SEVERITIES),
+      note: v.text(b.note, 'note', { max: 1000 }),
+    }));
+  });
+
+  const profile = (b) => ({
+    name: v.text(b.name, 'name', { required: true, max: 100 }),
+    address: v.text(b.address, 'address', { max: 300 }),
+    contactPhone: v.text(b.contactPhone, 'contactPhone', { max: 30 }),
+    contactEmail: v.optionalEmail(b.contactEmail, 'contactEmail'),
+    permitNumber: v.text(b.permitNumber, 'permitNumber', { max: 60 }),
+  });
+  adm.get('/company', async (req, res) => res.json(await company.getCompany(req.user.companyId)));
+  adm.put('/company', async (req, res) => res.json(await company.updateCompany(req.user.companyId, profile(v.body(req)))));
+  adm.get('/me', async (req, res) => res.json(await company.getMe(req.user.id)));
+  adm.put('/me', async (req, res) => {
+    const b = v.body(req);
+    res.json(await company.updateMe(req.user.id, {
+      fullName: v.text(b.fullName, 'fullName', { required: true, max: 100 }),
+      email: v.optionalEmail(b.email, 'email'),
+      phone: v.text(b.phone, 'phone', { max: 30 }),
+    }));
+  });
+  adm.put('/me/password', async (req, res) => {
+    const b = v.body(req);
+    await company.changePassword(req.user.id, req.token, {
+      currentPassword: v.text(b.currentPassword, 'currentPassword', { required: true, max: 200 }),
+      newPassword: v.password(b.newPassword, 'newPassword'),
+    });
+    res.status(204).end();
+  });
   app.use('/admin', adm);
+
+  // Conductors report a fault on their own bus; the owner follows it up in Setup.
+  app.post('/buses/:id/faults', requireAuth('conductor'), async (req, res) => {
+    res.status(201).json(await faults.reportFault(req.user, v.id(req.params.id, 'id'), FAULT_BODY(v.body(req))));
+  });
+
+  app.post('/trips/:id/faults', requireAuth('conductor'), async (req, res) => {
+    res.status(201).json(await faults.reportFaultForTrip(req.user, v.id(req.params.id, 'id'), FAULT_BODY(v.body(req))));
+  });
+
+  // A bus company registers itself. It stays pending until the platform operator approves it (scripts/company-status.js).
+  app.post('/register', rateLimit(registerLimit, 3_600_000), async (req, res) => {
+    const b = v.body(req);
+    const email = v.optionalEmail(b.email, 'email');
+    const phone = v.text(b.phone, 'phone', { required: true, max: 30 });
+    if (!email) throw new HttpError(400, 'BAD_INPUT', 'email: is required');
+    if (b.acceptedTerms !== true) throw new HttpError(400, 'BAD_INPUT', 'acceptedTerms: you must agree to the terms');
+    res.status(201).json(await company.registerCompany({
+      companyName: v.text(b.companyName, 'companyName', { required: true, max: 100 }),
+      fullName: v.text(b.fullName, 'fullName', { required: true, max: 100 }),
+      email, phone,
+      password: v.password(b.password, 'password'),
+      permitNumber: v.text(b.permitNumber, 'permitNumber', { max: 60 }),
+      address: v.text(b.address, 'address', { max: 300 }),
+    }));
+  });
 
   app.get('/bus-photo/:token', rateLimit(publicLimit, 60_000), async (req, res) => {
     const photo = await buses.busPhotoByToken(req.params.token);

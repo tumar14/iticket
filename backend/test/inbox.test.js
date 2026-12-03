@@ -104,7 +104,7 @@ test('owner inbox: open first, filter, counts, company scoped, owner only', { sk
   assert.equal((await api('GET', '/admin/incidents?status=bogus', { token: s.owner })).status, 400);
   assert.deepEqual((await api('GET', '/admin/incidents', { token: s.ownerB })).json, []);
   assert.equal((await api('GET', '/admin/incidents', { token: s.con })).status, 403);
-  assert.deepEqual((await api('GET', '/admin/inbox-counts', { token: s.owner })).json, { incidents: 2, lostProperty: 0 });
+  assert.deepEqual((await api('GET', '/admin/inbox-counts', { token: s.owner })).json, { incidents: 2, lostProperty: 0, faults: 0, busesOutOfService: 0 });
 });
 
 test('owner works an incident: acknowledge, resolve with a note, reopen', { skip }, async () => {
@@ -170,7 +170,7 @@ test('crew log found items; the owner sees everything with contact details, crew
   assert.deepEqual([lost.contactName, lost.contactPhone, lost.itemDescription], ['Thandi', '76123456', 'Blue backpack with a laptop']);
   assert.deepEqual((await api('GET', '/admin/lost-property', { token: s.ownerB })).json, []);
   assert.equal((await api('GET', '/admin/lost-property', { token: s.con })).status, 403);
-  assert.deepEqual((await api('GET', '/admin/inbox-counts', { token: s.owner })).json, { incidents: 1, lostProperty: 3 });
+  assert.deepEqual((await api('GET', '/admin/inbox-counts', { token: s.owner })).json, { incidents: 1, lostProperty: 3, faults: 0, busesOutOfService: 0 });
   s.lostId = lost.id;
 });
 
