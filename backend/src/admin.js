@@ -2,27 +2,29 @@ import { randomBytes } from 'node:crypto';
 import { pool, withTransaction } from './db.js';
 import { HttpError } from './errors.js';
 import { hashPassword } from './auth.js';
+import { DEFAULT_LAYOUT, seatLayout } from './layout.js';
 
 const PG_UNIQUE = '23505';
 const PG_EXCLUSION = '23P01';
 
 const conflict = (code, message) => new HttpError(409, code, message);
 
-export async function createBus(companyId, { registration, seatCount, standingCapacity }) {
+export async function createBus(companyId, { registration, seatCount, standingCapacity, layout = DEFAULT_LAYOUT }) {
   try {
     return await withTransaction(async (db) => {
       const { rows } = await db.query(
-        `INSERT INTO buses (company_id, registration, seat_count, standing_capacity)
-         VALUES ($1,$2,$3,$4) RETURNING id, registration, seat_count AS "seatCount", standing_capacity AS "standingCapacity"`,
-        [companyId, registration, seatCount, standingCapacity],
+        `INSERT INTO buses (company_id, registration, seat_count, standing_capacity, layout, qr_token)
+         VALUES ($1,$2,$3,$4,$5,$6)
+         RETURNING id, registration, seat_count AS "seatCount", standing_capacity AS "standingCapacity", layout`,
+        [companyId, registration, seatCount, standingCapacity, layout, randomBytes(16).toString('base64url')],
       );
       const bus = rows[0];
-      // The QR token is an opaque identifier for bus+seat; it never encodes a fare.
-      const values = Array.from({ length: seatCount }, (_, i) => [bus.id, i + 1, randomBytes(16).toString('base64url')]);
+      // QR tokens are opaque identifiers for the bus or a seat; they never encode a fare.
+      const grid = seatLayout(seatCount, layout);
       await db.query(
-        `INSERT INTO seats (bus_id, seat_number, qr_token)
-         SELECT * FROM unnest($1::bigint[], $2::int[], $3::text[])`,
-        [values.map((v) => v[0]), values.map((v) => v[1]), values.map((v) => v[2])],
+        `INSERT INTO seats (bus_id, seat_number, qr_token, layout_row, layout_col)
+         SELECT $1, * FROM unnest($2::int[], $3::text[], $4::int[], $5::int[])`,
+        [bus.id, grid.map((g) => g.seatNumber), grid.map(() => randomBytes(16).toString('base64url')), grid.map((g) => g.row), grid.map((g) => g.col)],
       );
       return bus;
     });
@@ -34,7 +36,7 @@ export async function createBus(companyId, { registration, seatCount, standingCa
 
 export async function listBuses(companyId) {
   const { rows } = await pool.query(
-    `SELECT b.id, b.registration, b.seat_count AS "seatCount", b.standing_capacity AS "standingCapacity", b.active,
+    `SELECT b.id, b.registration, b.seat_count AS "seatCount", b.standing_capacity AS "standingCapacity", b.layout, b.active,
             b.driver_id AS "driverId", d.full_name AS "driverName", b.conductor_id AS "conductorId", c.full_name AS "conductorName"
        FROM buses b LEFT JOIN users d ON d.id = b.driver_id LEFT JOIN users c ON c.id = b.conductor_id
       WHERE b.company_id = $1 ORDER BY b.registration`,
@@ -68,13 +70,29 @@ export async function setRouteActive(companyId, routeId, active) {
 }
 
 export async function listSeats(companyId, busId) {
-  const bus = await pool.query('SELECT registration FROM buses WHERE id = $1 AND company_id = $2', [busId, companyId]);
+  const bus = await pool.query('SELECT registration, layout, qr_token AS "qrToken" FROM buses WHERE id = $1 AND company_id = $2', [busId, companyId]);
   if (!bus.rows[0]) throw new HttpError(404, 'BUS_NOT_FOUND', 'Bus not found');
   const { rows } = await pool.query(
-    `SELECT id, seat_number AS "seatNumber", qr_token AS "qrToken", blocked FROM seats WHERE bus_id = $1 ORDER BY seat_number`,
+    `SELECT id, seat_number AS "seatNumber", qr_token AS "qrToken", blocked, layout_row AS row, layout_col AS col
+       FROM seats WHERE bus_id = $1 ORDER BY seat_number`,
     [busId],
   );
-  return { registration: bus.rows[0].registration, seats: rows };
+  return { ...bus.rows[0], seats: rows };
+}
+
+// Re-lays the seats on a new pattern. Seat numbers, tickets and QR codes are untouched; only their position changes.
+export async function setBusLayout(companyId, busId, layout) {
+  return withTransaction(async (db) => {
+    const bus = await db.query('SELECT id, seat_count FROM buses WHERE id = $1 AND company_id = $2 FOR UPDATE', [busId, companyId]);
+    if (!bus.rows[0]) throw new HttpError(404, 'BUS_NOT_FOUND', 'Bus not found');
+    const grid = seatLayout(bus.rows[0].seat_count, layout);
+    await db.query(
+      `UPDATE seats s SET layout_row = v.r, layout_col = v.c
+         FROM unnest($2::int[], $3::int[], $4::int[]) AS v(n, r, c) WHERE s.bus_id = $1 AND s.seat_number = v.n`,
+      [busId, grid.map((g) => g.seatNumber), grid.map((g) => g.row), grid.map((g) => g.col)],
+    );
+    await db.query('UPDATE buses SET layout = $2 WHERE id = $1', [busId, layout]);
+  });
 }
 
 export async function setSeatBlocked(companyId, busId, seatNumber, blocked) {

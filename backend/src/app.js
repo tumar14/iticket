@@ -7,6 +7,7 @@ import { publicBaseUrl, seatQrSvg } from './qr.js';
 import * as admin from './admin.js';
 import * as reports from './reports.js';
 import { PERIOD_NAMES } from './reports.js';
+import { DEFAULT_LAYOUT, LAYOUTS } from './layout.js';
 import * as svc from './service.js';
 import * as tracking from './tracking.js';
 import * as v from './validate.js';
@@ -43,6 +44,7 @@ export function createApp({ loginLimit = 10, publicLimit = 60 } = {}) {
   const pages = fileURLToPath(new URL('../public/', import.meta.url));
   const page = (file) => (_req, res) => res.sendFile(file, { root: pages });
   app.get('/s/:token', page('passenger.html'));
+  app.get('/b/:token', page('bus.html'));
   app.get('/conductor', page('conductor.html'));
   app.get('/owner', page('owner.html'));
   app.get('/shared/fare.js', (_req, res) => res.sendFile(fileURLToPath(new URL('./fare.js', import.meta.url))));
@@ -169,7 +171,13 @@ export function createApp({ loginLimit = 10, publicLimit = 60 } = {}) {
       registration: v.text(b.registration, 'registration', { required: true, max: 20 }),
       seatCount: v.int(b.seatCount, 'seatCount', { min: 1, max: 100 }),
       standingCapacity: v.int(b.standingCapacity ?? 0, 'standingCapacity', { min: 0, max: 100 }),
+      layout: v.oneOf(b.layout ?? DEFAULT_LAYOUT, 'layout', LAYOUTS),
     }));
+  });
+  adm.put('/buses/:id/layout', async (req, res) => {
+    const b = v.body(req);
+    await admin.setBusLayout(req.user.companyId, v.id(req.params.id, 'id'), v.oneOf(b.layout, 'layout', LAYOUTS));
+    res.status(204).end();
   });
   adm.get('/buses/:id/seats', async (req, res) => res.json(await admin.listSeats(req.user.companyId, v.id(req.params.id, 'id'))));
   adm.put('/buses/:id/crew', async (req, res) => {
@@ -193,10 +201,12 @@ export function createApp({ loginLimit = 10, publicLimit = 60 } = {}) {
     res.status(204).end();
   });
   adm.get('/buses/:id/qr', async (req, res) => {
-    const { registration, seats } = await admin.listSeats(req.user.companyId, v.id(req.params.id, 'id'));
+    const { registration, qrToken, seats } = await admin.listSeats(req.user.companyId, v.id(req.params.id, 'id'));
     const base = publicBaseUrl(req);
+    const doorUrl = `${base}/b/${encodeURIComponent(qrToken)}`;
     res.json({
       registration,
+      bus: { url: doorUrl, svg: seatQrSvg(doorUrl) },
       seats: seats.map((s) => {
         const url = `${base}/s/${encodeURIComponent(s.qrToken)}`;
         return { seatNumber: s.seatNumber, blocked: s.blocked, url, svg: seatQrSvg(url) };
@@ -310,6 +320,25 @@ export function createApp({ loginLimit = 10, publicLimit = 60 } = {}) {
       alightStopId: v.id(b.alightStopId, 'alightStopId'),
       passengerName: v.text(b.passengerName, 'passengerName'),
       source: 'passenger_qr',
+      issuedBy: null,
+      clientTicketId: v.uuid(b.clientTicketId, 'clientTicketId'),
+    });
+    res.status(created ? 201 : 200).json(ticket);
+  });
+  const busToken = (req) => v.text(req.params.token, 'token', { required: true, max: 64 });
+  pub.get('/buses/:token', async (req, res) => res.json(await svc.busSeatMap(busToken(req))));
+  pub.get('/buses/:token/availability', async (req, res) => {
+    res.json(await svc.busAvailability(busToken(req), v.id(req.query.board, 'board'), v.id(req.query.alight, 'alight')));
+  });
+  pub.post('/buses/:token/tickets', async (req, res) => {
+    const b = v.body(req);
+    const seat = await svc.busSeatContext(busToken(req), v.int(b.seatNumber, 'seatNumber', { min: 1, max: 200 }));
+    const { ticket, created } = await svc.issueTicket({
+      ...seat,
+      boardStopId: v.id(b.boardStopId, 'boardStopId'),
+      alightStopId: v.id(b.alightStopId, 'alightStopId'),
+      passengerName: v.text(b.passengerName, 'passengerName'),
+      source: 'passenger_seatmap',
       issuedBy: null,
       clientTicketId: v.uuid(b.clientTicketId, 'clientTicketId'),
     });

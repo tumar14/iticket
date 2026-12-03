@@ -65,10 +65,7 @@ class TripScreen extends StatelessWidget {
           const SizedBox(height: 8),
           Text('Seats', style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 8),
-          Wrap(spacing: 8, runSpacing: 8, children: [
-            for (final s in pack.seats)
-              _SeatButton(seat: s, ticket: seatBy[s.id], pack: pack, onTap: () => _addPassenger(context, seat: s)),
-          ]),
+          _SeatMap(pack: pack, seatBy: seatBy, onTap: (s) => _addPassenger(context, seat: s)),
           const SizedBox(height: 8),
           OutlinedButton.icon(onPressed: () => _addPassenger(context), icon: const Icon(Icons.person_add_alt), label: const Text('Add standing passenger')),
           const SizedBox(height: 16),
@@ -157,8 +154,52 @@ class _NetChip extends StatelessWidget {
   }
 }
 
+/// Draws the bus from its blueprint (rows and columns, aisle included). Buses without a layout fall back to a wrapped list.
+class _SeatMap extends StatelessWidget {
+  const _SeatMap({required this.pack, required this.seatBy, required this.onTap});
+  final TripPack pack;
+  final Map<int, Ticket> seatBy;
+  final void Function(Seat) onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final laidOut = pack.seats.isNotEmpty && pack.seats.every((s) => s.row != null && s.col != null);
+    if (!laidOut) {
+      return Wrap(spacing: 8, runSpacing: 8, children: [
+        for (final s in pack.seats) _SeatButton(seat: s, ticket: seatBy[s.id], pack: pack, onTap: () => onTap(s)),
+      ]);
+    }
+    final cols = pack.layoutColumns;
+    final rows = pack.seats.map((s) => s.row!).reduce((a, b) => a > b ? a : b);
+    final bySlot = {for (final s in pack.seats) (s.row!, s.col!): s};
+    return LayoutBuilder(builder: (context, box) {
+      final cell = ((box.maxWidth - (cols - 1) * 8) / cols).clamp(40.0, 76.0);
+      return Column(children: [
+        for (var r = 1; r <= rows; r++)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+              for (var c = 1; c <= cols; c++)
+                Padding(
+                  padding: EdgeInsets.only(right: c < cols ? 8 : 0),
+                  child: SizedBox(
+                    width: cell,
+                    height: 64,
+                    child: bySlot[(r, c)] == null
+                        ? null
+                        : _SeatButton(seat: bySlot[(r, c)]!, ticket: seatBy[bySlot[(r, c)]!.id], pack: pack, width: cell, onTap: () => onTap(bySlot[(r, c)]!)),
+                  ),
+                ),
+            ]),
+          ),
+      ]);
+    });
+  }
+}
+
 class _SeatButton extends StatelessWidget {
-  const _SeatButton({required this.seat, required this.ticket, required this.pack, required this.onTap});
+  const _SeatButton({required this.seat, required this.ticket, required this.pack, required this.onTap, this.width = 76});
+  final double width;
   final Seat seat;
   final Ticket? ticket;
   final TripPack pack;
@@ -170,7 +211,7 @@ class _SeatButton extends StatelessWidget {
     final t = ticket;
     final bg = seat.blocked ? scheme.surfaceContainerHighest : t == null ? scheme.surface : (t.dueCents == 0 ? scheme.primaryContainer : scheme.tertiaryContainer);
     return SizedBox(
-      width: 76,
+      width: width,
       height: 64,
       child: Material(
         color: bg,

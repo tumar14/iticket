@@ -1,6 +1,7 @@
 import { pool, withTransaction } from './db.js';
 import { HttpError } from './errors.js';
-import { quoteFare, orderedStops, computeChange } from './fare.js';
+import { quoteFare, orderedStops, computeChange, freeSeatIds } from './fare.js';
+import { layoutColumns } from './layout.js';
 
 const PG_EXCLUSION = '23P01';
 const PG_UNIQUE = '23505';
@@ -27,7 +28,7 @@ async function getTrip(db, tripId, companyId) {
   const { rows } = await db.query(
     `SELECT t.id, t.company_id AS "companyId", t.bus_id AS "busId", t.route_id AS "routeId",
             t.direction, t.status, b.registration, b.seat_count AS "seatCount",
-            b.standing_capacity AS "standingCapacity"
+            b.standing_capacity AS "standingCapacity", b.layout
        FROM trips t JOIN buses b ON b.id = t.bus_id
       WHERE t.id = $1 AND t.company_id = $2`,
     [tripId, companyId],
@@ -222,7 +223,7 @@ export async function cancelTicket({ companyId, ticketId }) {
 export async function tripDashboard({ companyId, tripId }) {
   const trip = await getTrip(pool, tripId, companyId);
   const [seats, tickets, route] = await Promise.all([
-    pool.query('SELECT id, seat_number AS "seatNumber", blocked FROM seats WHERE bus_id = $1 ORDER BY seat_number', [trip.busId]),
+    pool.query('SELECT id, seat_number AS "seatNumber", blocked, layout_row AS row, layout_col AS col FROM seats WHERE bus_id = $1 ORDER BY seat_number', [trip.busId]),
     pool.query(`${TICKET_SELECT} WHERE t.trip_id = $1 AND t.status <> 'cancelled' ORDER BY t.board_pos, t.id`, [tripId]),
     loadRouteData(pool, trip.routeId),
   ]);
@@ -239,7 +240,7 @@ export async function tripDashboard({ companyId, tripId }) {
   const collectedByMethod = Object.fromEntries(payments.rows.map((r) => [r.method, Number(r.cents)]));
 
   return {
-    trip: { id: trip.id, registration: trip.registration, direction: trip.direction, status: trip.status },
+    trip: { id: trip.id, registration: trip.registration, direction: trip.direction, status: trip.status, layoutColumns: layoutColumns(trip.layout) },
     stops: orderedStops(route.stops, trip.direction).map(({ stopId, name }) => ({ stopId, name })),
     totals: {
       totalSeats: trip.seatCount,
@@ -269,7 +270,7 @@ export async function completeTrip({ companyId, tripId }) {
 // Passenger QR flow: the seat token identifies bus + seat; the trip is whatever is active on that bus.
 export async function resolveSeatToken(qrToken) {
   const { rows } = await pool.query(
-    `SELECT s.id AS "seatId", s.seat_number AS "seatNumber", s.blocked, b.id AS "busId", b.registration,
+    `SELECT s.id AS "seatId", s.seat_number AS "seatNumber", s.blocked, b.id AS "busId", b.registration, b.qr_token AS "busToken",
             t.id AS "tripId", t.company_id AS "companyId", t.route_id AS "routeId", t.direction
        FROM seats s JOIN buses b ON b.id = s.bus_id
        JOIN trips t ON t.bus_id = b.id AND t.status = 'active'
@@ -286,6 +287,7 @@ export async function seatTokenInfo(qrToken) {
   return {
     bus: { registration: ctx.registration },
     seat: { number: ctx.seatNumber, blocked: ctx.blocked },
+    busToken: ctx.busToken,
     tripId: ctx.tripId,
     stops: orderedStops(stops, ctx.direction).map(({ stopId, name }) => ({ stopId, name })),
   };
@@ -296,4 +298,61 @@ export async function seatTokenQuote(qrToken, boardStopId, alightStopId) {
   const { stops, fareRules } = await loadRouteData(pool, ctx.routeId);
   const q = quoteFare({ stops, direction: ctx.direction, fareRules, boardStopId, alightStopId, at: new Date() });
   return { amountCents: q.amountCents, distanceM: q.distanceM };
+}
+
+// ---------- Passenger seat map (door QR) ----------
+
+// The bus token identifies the bus; the trip is whatever is active on it. Seats are addressed by number, never by internal id.
+async function resolveBusToken(busToken) {
+  const { rows } = await pool.query(
+    `SELECT b.id AS "busId", b.registration, b.layout, t.id AS "tripId", t.company_id AS "companyId", t.route_id AS "routeId", t.direction
+       FROM buses b JOIN trips t ON t.bus_id = b.id AND t.status = 'active'
+      WHERE b.qr_token = $1 AND b.active`,
+    [busToken],
+  );
+  if (!rows[0]) throw new HttpError(404, 'BUS_NOT_ACTIVE', 'This bus has no active trip');
+  return rows[0];
+}
+
+export async function busSeatMap(busToken) {
+  const ctx = await resolveBusToken(busToken);
+  const [{ stops }, seats] = await Promise.all([
+    loadRouteData(pool, ctx.routeId),
+    pool.query('SELECT seat_number AS "seatNumber", blocked, layout_row AS row, layout_col AS col FROM seats WHERE bus_id = $1 ORDER BY seat_number', [ctx.busId]),
+  ]);
+  return {
+    tripId: ctx.tripId,
+    bus: { registration: ctx.registration },
+    columns: layoutColumns(ctx.layout),
+    stops: orderedStops(stops, ctx.direction).map(({ stopId, name }) => ({ stopId, name })),
+    seats: seats.rows,
+  };
+}
+
+// For one journey: the fare, and which seats are free for the whole stretch (a seat taken only for part of it is not free).
+export async function busAvailability(busToken, boardStopId, alightStopId) {
+  const ctx = await resolveBusToken(busToken);
+  const { stops, fareRules } = await loadRouteData(pool, ctx.routeId);
+  const q = quoteFare({ stops, direction: ctx.direction, fareRules, boardStopId, alightStopId, at: new Date() });
+  const [seats, tickets] = await Promise.all([
+    pool.query('SELECT id, seat_number AS "seatNumber" FROM seats WHERE bus_id = $1 AND NOT blocked ORDER BY seat_number', [ctx.busId]),
+    pool.query(
+      `SELECT seat_id AS "seatId", board_pos AS "boardPos", alight_pos AS "alightPos", status FROM tickets
+        WHERE trip_id = $1 AND seat_id IS NOT NULL AND status <> 'cancelled'`,
+      [ctx.tripId],
+    ),
+  ]);
+  const free = new Set(freeSeatIds({ seatIds: seats.rows.map((s) => s.id), tickets: tickets.rows, boardPos: q.boardPos, alightPos: q.alightPos }));
+  return {
+    amountCents: q.amountCents,
+    distanceM: q.distanceM,
+    freeSeats: seats.rows.filter((s) => free.has(s.id)).map((s) => s.seatNumber),
+  };
+}
+
+export async function busSeatContext(busToken, seatNumber) {
+  const ctx = await resolveBusToken(busToken);
+  const { rows } = await pool.query('SELECT id FROM seats WHERE bus_id = $1 AND seat_number = $2', [ctx.busId, seatNumber]);
+  if (!rows[0]) throw new HttpError(404, 'SEAT_NOT_FOUND', 'No such seat on this bus');
+  return { companyId: ctx.companyId, tripId: ctx.tripId, seatId: rows[0].id };
 }

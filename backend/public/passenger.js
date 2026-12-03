@@ -81,6 +81,7 @@ async function init() {
   if (saved && saved.tripId === info.tripId) { showTicket(saved.ticket); return; }
   if (info.seat.blocked) { say('This seat is out of use. Please choose another seat.', 'err'); return; }
   $('seatline').textContent = `Seat ${info.seat.number}`;
+  $('otherSeat').href = `/b/${encodeURIComponent(info.busToken)}`;
   option($('board'), info.stops);
   option($('alight'), info.stops);
   $('form').classList.remove('hidden');

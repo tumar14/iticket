@@ -13,12 +13,23 @@ class User {
 }
 
 class Seat {
-  const Seat({required this.id, required this.seatNumber, required this.blocked});
-  factory Seat.fromJson(Map<String, dynamic> j) => Seat(id: _i(j['id']), seatNumber: _i(j['seatNumber']), blocked: j['blocked'] as bool);
+  const Seat({required this.id, required this.seatNumber, required this.blocked, this.row, this.col});
+  factory Seat.fromJson(Map<String, dynamic> j) => Seat(
+        id: _i(j['id']),
+        seatNumber: _i(j['seatNumber']),
+        blocked: j['blocked'] as bool,
+        row: _iOrNull(j['row']),
+        col: _iOrNull(j['col']),
+      );
   final int id;
   final int seatNumber;
   final bool blocked;
-  Map<String, dynamic> toJson() => {'id': id, 'seatNumber': seatNumber, 'blocked': blocked};
+
+  /// Position on the bus blueprint: row from the front, column from the left (the aisle is the unused column).
+  /// Null for buses without a layout, which are drawn as a plain list.
+  final int? row;
+  final int? col;
+  Map<String, dynamic> toJson() => {'id': id, 'seatNumber': seatNumber, 'blocked': blocked, 'row': row, 'col': col};
 }
 
 // Everything needed to price and issue tickets with no signal.
@@ -28,6 +39,7 @@ class TripPack {
     required this.direction,
     required this.registration,
     required this.standingCapacity,
+    this.layoutColumns = 4,
     required this.stops,
     required this.fareRules,
     required this.seats,
@@ -40,6 +52,7 @@ class TripPack {
       direction: t['direction'] as String,
       registration: t['registration'] as String,
       standingCapacity: _i(t['standingCapacity']),
+      layoutColumns: _iOrNull(t['layoutColumns']) ?? 4,
       stops: (j['stops'] as List).map((e) => RouteStop.fromJson(e as Map<String, dynamic>)).toList(),
       fareRules: (j['fareRules'] as List).map((e) => FareRule.fromJson(e as Map<String, dynamic>)).toList(),
       seats: (j['seats'] as List).map((e) => Seat.fromJson(e as Map<String, dynamic>)).toList(),
@@ -50,6 +63,7 @@ class TripPack {
   final String direction;
   final String registration;
   final int standingCapacity;
+  final int layoutColumns;
   final List<RouteStop> stops;
   final List<FareRule> fareRules;
   final List<Seat> seats;
@@ -64,7 +78,7 @@ class TripPack {
   int posOf(int stopId) => stops.indexWhere((s) => s.stopId == stopId);
 
   Map<String, dynamic> toJson() => {
-        'trip': {'id': tripId, 'direction': direction, 'registration': registration, 'standingCapacity': standingCapacity},
+        'trip': {'id': tripId, 'direction': direction, 'registration': registration, 'standingCapacity': standingCapacity, 'layoutColumns': layoutColumns},
         'stops': stops.map((s) => s.toJson()).toList(),
         'fareRules': fareRules.map((r) => r.toJson()).toList(),
         'seats': seats.map((s) => s.toJson()).toList(),

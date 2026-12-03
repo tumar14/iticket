@@ -60,21 +60,27 @@ window.Setup = (function () {
     return [
       ctx.h('span', {}, b.registration, b.active ? '' : ctx.h('span', { className: 'pill warn', textContent: 'Deactivated' })),
       `${b.seatCount} + ${b.standingCapacity}`, driver, conductor,
-      ctx.h('div', { className: 'inline-actions' }, save, button('Seat QR codes', () => run(() => showQr(b.id)), 'secondary'), toggle),
+      ctx.h('div', { className: 'inline-actions' }, save, button('Seat layout', () => run(() => showLayout(b.id)), 'secondary'), button('Seat QR codes', () => run(() => showQr(b.id)), 'secondary'), toggle),
     ];
   }
+
+  const LAYOUT_CHOICES = [
+    ['2+2', '2+2: two seats either side of the aisle'], ['2+1', '2+1: two seats one side, one on the other'], ['1+2', '1+2: one seat one side, two on the other'],
+    ['3+2', '3+2: three seats one side, two on the other'], ['2+3', '2+3: two seats one side, three on the other'], ['3+3', '3+3: three seats either side'], ['1+1', '1+1: one seat either side'],
+  ];
 
   function busesCard(buses, staff) {
     const reg = input({ maxLength: 20, required: true });
     const seats = input({ type: 'number', min: 1, max: 100, value: '15' });
     const standing = input({ type: 'number', min: 0, max: 100, value: '0' });
+    const layout = select(LAYOUT_CHOICES, '2+2');
     const form = ctx.h('form', {},
-      field('Registration', reg), field('Seats', seats), field('Standing places allowed', standing),
+      field('Registration', reg), field('Seats', seats), field('Seat layout', layout), field('Standing places allowed', standing),
       ctx.h('button', { type: 'submit', textContent: 'Add bus' }));
     form.onsubmit = (e) => {
       e.preventDefault();
       run(async () => {
-        const bus = await ctx.api('POST', '/admin/buses', { registration: reg.value.trim(), seatCount: Number(seats.value), standingCapacity: Number(standing.value) });
+        const bus = await ctx.api('POST', '/admin/buses', { registration: reg.value.trim(), seatCount: Number(seats.value), standingCapacity: Number(standing.value), layout: layout.value });
         await load();
         await showQr(bus.id);
       }, 'Bus added. Print its seat QR codes below.');
@@ -94,7 +100,7 @@ window.Setup = (function () {
         ctx.h('h2', {}, `Seat QR codes: ${data.registration}`),
         ctx.h('p', { className: 'muted' }, 'Print this page and stick one code on each seat. Each code only identifies the bus and seat; the fare is always worked out by the server.'),
         button('Print', () => window.print())),
-      ctx.h('div', { className: 'qr-grid' }, data.seats.map((s) => {
+      ctx.h('div', { className: 'qr-grid' }, [doorCell(data), ...data.seats.map((s) => {
         const cell = ctx.h('div', { className: 'qr-cell' }, ctx.h('div', { className: 'seat-no' }, `Seat ${s.seatNumber}`));
         cell.append(document.importNode(new DOMParser().parseFromString(s.svg, 'image/svg+xml').documentElement, true));
         cell.append(ctx.h('div', {}, data.registration));
@@ -104,7 +110,44 @@ window.Setup = (function () {
           await showQr(busId);
         }), 'secondary')));
         return cell;
-      })));
+      })]));
+    root.append(sheet);
+    sheet.scrollIntoView({ block: 'start' });
+  }
+
+  const svgNode = (svg) => document.importNode(new DOMParser().parseFromString(svg, 'image/svg+xml').documentElement, true);
+
+  // One code for the whole bus, for the door: passengers scan it to see the seat map and choose their own seat.
+  function doorCell(data) {
+    const cell = ctx.h('div', { className: 'qr-cell' }, ctx.h('div', { className: 'seat-no' }, 'Door code'));
+    cell.append(svgNode(data.bus.svg), ctx.h('div', {}, data.registration), ctx.h('div', { className: 'muted' }, 'Scan to choose your own seat'));
+    return cell;
+  }
+
+  async function showLayout(busId) {
+    const data = await ctx.api('GET', `/admin/buses/${busId}/seats`);
+    const old = document.getElementById('layoutSheet');
+    if (old) old.remove();
+    const cols = Math.max(...data.seats.map((s) => s.col ?? 0), 1);
+    const pick = select(LAYOUT_CHOICES, data.layout);
+    const grid = ctx.h('div', { className: 'seatmap' });
+    grid.style.gridTemplateColumns = `repeat(${cols}, 1fr)`;
+    for (const s of data.seats) {
+      const cell = ctx.h('button', { type: 'button', disabled: true, className: `seat ${s.blocked ? 'blocked' : 'free'}`, textContent: String(s.seatNumber) });
+      cell.style.gridRow = String(s.row ?? 1);
+      cell.style.gridColumn = String(s.col ?? 1);
+      grid.append(cell);
+    }
+    const sheet = ctx.h('div', { id: 'layoutSheet', className: 'card no-print' },
+      ctx.h('h2', {}, `Seat layout: ${data.registration}`),
+      ctx.h('p', { className: 'muted' }, 'This is how the bus is drawn for passengers and conductors. Changing the layout only moves the seats; seat numbers, tickets and QR codes stay the same.'),
+      field('Layout', pick),
+      button('Apply layout', () => run(async () => {
+        await ctx.api('PUT', `/admin/buses/${busId}/layout`, { layout: pick.value });
+        await load();
+        await showLayout(busId);
+      }, 'Layout updated')),
+      ctx.h('p', { className: 'muted center' }, 'Front of the bus'), grid);
     root.append(sheet);
     sheet.scrollIntoView({ block: 'start' });
   }
@@ -240,13 +283,13 @@ window.Setup = (function () {
   }
 
   async function load() {
-    const keepQr = document.getElementById('qrSheet');
+    const keep = ['layoutSheet', 'qrSheet'].map((id) => document.getElementById(id)).filter(Boolean);
     const [buses, stops, routes, staff] = await Promise.all([
       ctx.api('GET', '/admin/buses'), ctx.api('GET', '/admin/stops'), ctx.api('GET', '/admin/routes'), ctx.api('GET', '/admin/staff'),
     ]);
     const fares = await faresCard(routes);
     root.replaceChildren(busesCard(buses, staff), stopsCard(stops), routesCard(routes, stops), fares, staffCard(staff));
-    if (keepQr) root.append(keepQr);
+    root.append(...keep);
   }
 
   return {

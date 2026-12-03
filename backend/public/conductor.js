@@ -261,10 +261,16 @@ function render() {
     h('p', {}, `Expected ${money(expected)} | Collected ${money(collected)} | Owing `, h('strong', {}, money(expected - collected))),
   );
 
+  // Buses with a row/column layout are drawn like the real bus (aisle included); older buses fall back to a plain grid.
+  const laidOut = seats.every((s) => s.row != null && s.col != null);
+  $('seats').className = laidOut ? 'seatmap' : 'grid';
+  $('seats').style.gridTemplateColumns = laidOut ? `repeat(${state.trip.pack.trip.layoutColumns ?? 4}, 1fr)` : '';
   $('seats').replaceChildren(...seats.map((s) => {
     const t = seatBy.get(s.id);
     const cls = ['seat', s.blocked && 'blocked', t && (t.paidCents >= t.fareCents ? 'paid' : 'taken'), addSeat?.id === s.id && 'sel'].filter(Boolean).join(' ');
-    return h('button', { type: 'button', class: cls, disabled: s.blocked, onclick: () => openAdd(s) }, String(s.seatNumber), h('br'), t ? stopName(t.alightStopId) : '');
+    const btn = h('button', { type: 'button', class: cls, disabled: s.blocked, onclick: () => openAdd(s) }, String(s.seatNumber), h('br'), t ? stopName(t.alightStopId) : '');
+    if (laidOut) { btn.style.gridRow = String(s.row); btn.style.gridColumn = String(s.col); }
+    return btn;
   }));
 
   $('alerts').replaceChildren(...alerts.map((a) => h('div', { class: 'msg' },

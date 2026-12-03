@@ -40,3 +40,6 @@ main.wide { max-width:960px; }
 .map-controls { position:absolute; top:8px; right:8px; display:flex; flex-direction:column; gap:4px; z-index:2; } .map-controls button { width:44px; min-height:36px; margin:0; padding:2px; }
 .map-attr { position:absolute; bottom:2px; left:6px; font-size:.7rem; background:rgba(255,255,255,.8); color:#000; padding:0 4px; z-index:2; }
 .map-info { margin-top:8px; display:grid; gap:2px; }
+.seatmap { display:grid; gap:8px; max-width:340px; margin:0 auto; } .seatmap .seat { width:100%; min-height:52px; font-size:1rem; font-weight:700; }
+.seat.free { background:var(--ok-bg); border-color:var(--brand); } .seat.free.sel { outline:3px solid var(--brand); } .seat.taken:disabled { opacity:.55; }
+.center { text-align:center; }
