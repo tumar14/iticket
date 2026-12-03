@@ -171,6 +171,7 @@ async function sync() {
     await flushGps();
     await refreshFromServer();
     await refreshAlerts();
+    await loadPayments();
     state.lastSync = Date.now();
     save();
   } catch (err) {
@@ -285,6 +286,7 @@ function render() {
     h('button', { type: 'button', class: 'secondary', onclick: () => { state.trip.rejected.splice(i, 1); save(); render(); } }, 'Dismiss'))));
 
   $('tickets').replaceChildren(...(onBoard.length ? onBoard.map(ticketRow) : [h('p', { class: 'muted' }, 'Nobody on board yet.')]));
+  renderPayments();
 }
 
 function ticketRow(t) {
@@ -441,6 +443,121 @@ $('logoutBtn').addEventListener('click', async () => {
   save();
   render();
 });
+
+// ---------- check a ticket ----------
+
+function normalizeTicketNo(raw) {
+  const t = String(raw).trim().toUpperCase().replace(/\s+/g, '');
+  const no = /^\d{8}$/.test(t) ? `TK${t}` : t;
+  return /^TK\d{8}$/.test(no) ? no : null;
+}
+const CHECK_REASONS = { CANCELLED: 'This ticket was cancelled', TRIP_ENDED: 'The trip for this ticket has ended', ALREADY_ALIGHTED: 'This passenger already got off' };
+
+function showCheck(r) {
+  const paid = r.paidCents >= r.fareCents;
+  $('ckResult').className = `result ${r.valid ? 'ok' : 'bad'}`;
+  $('ckResult').replaceChildren(
+    h('h3', {}, r.valid ? 'Valid ticket' : (CHECK_REASONS[r.reason] ?? 'Not valid')),
+    h('div', {}, `${r.ticketNo} | Bus ${r.registration}`),
+    h('div', {}, r.seatNumber ? `Seat ${r.seatNumber}` : 'Standing'),
+    h('div', {}, `${r.boardStop} to ${r.alightStop}`),
+    h('strong', {}, paid ? `${money(r.fareCents)} | Paid` : `${money(r.fareCents)} | Owing ${money(r.fareCents - r.paidCents)}`),
+    ...(r.fromPhone ? [h('div', { class: 'muted' }, 'No connection: this is the last saved copy on this phone and may be out of date.')] : []),
+  );
+}
+
+async function checkTicket(raw) {
+  const no = normalizeTicketNo(raw);
+  $('ckResult').replaceChildren();
+  $('ckResult').className = '';
+  if (!no) { say('Ticket numbers are TK followed by 8 digits', 'err'); return; }
+  say('');
+  try {
+    const r = await api('GET', `/tickets/verify/${no}`);
+    const t = r.ticket;
+    showCheck({ ticketNo: t.ticketNo, registration: r.registration, seatNumber: t.seatNumber, boardStop: t.boardStop, alightStop: t.alightStop, fareCents: t.fareCents, paidCents: t.paidCents, valid: r.valid, reason: r.reason });
+  } catch (err) {
+    if (err instanceof Offline) {
+      const t = state.trip?.tickets.find((x) => x.ticketNo === no);
+      if (!t) { say('No connection, and this ticket is not saved on this phone.', 'err'); return; }
+      showCheck({
+        ticketNo: no, registration: state.trip.pack.trip.registration, seatNumber: t.seatNumber, boardStop: stopName(t.boardStopId), alightStop: stopName(t.alightStopId),
+        fareCents: t.fareCents, paidCents: t.paidCents, valid: t.status === 'issued',
+        reason: t.status === 'cancelled' ? 'CANCELLED' : t.status === 'completed' ? 'ALREADY_ALIGHTED' : null, fromPhone: true,
+      });
+    } else say(err.status === 404 ? 'No such ticket for your company' : err.message, 'err');
+  }
+}
+
+let scanning = null;
+function stopScan() {
+  if (scanning) { clearInterval(scanning.timer); scanning.stream.getTracks().forEach((t) => t.stop()); scanning = null; }
+  $('ckVideo').classList.add('hidden');
+  $('ckScan').textContent = 'Scan the ticket QR code';
+}
+async function startScan() {
+  if (scanning) { stopScan(); return; }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+    const video = $('ckVideo');
+    video.srcObject = stream;
+    video.classList.remove('hidden');
+    await video.play();
+    const detector = new BarcodeDetector({ formats: ['qr_code'] });
+    scanning = {
+      stream,
+      timer: setInterval(async () => {
+        try {
+          const hit = (await detector.detect(video)).map((c) => normalizeTicketNo(c.rawValue)).find(Boolean);
+          if (hit) { stopScan(); $('ckNo').value = hit; checkTicket(hit); }
+        } catch { /* camera frame not ready yet */ }
+      }, 300),
+    };
+    $('ckScan').textContent = 'Stop scanning';
+  } catch { say('The camera could not be opened. Allow camera access, or type the ticket number.', 'err'); }
+}
+// Only phones whose browser can read QR codes get the scan button; everyone can type the number.
+if ('BarcodeDetector' in window && navigator.mediaDevices?.getUserMedia) $('ckScan').classList.remove('hidden');
+$('ckBtn').addEventListener('click', () => checkTicket($('ckNo').value));
+$('ckNo').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); checkTicket($('ckNo').value); } });
+$('ckScan').addEventListener('click', startScan);
+
+// ---------- payment history ----------
+
+const METHOD_LABEL = { cash: 'Cash', mobile_money: 'Mobile money', card: 'Card', wallet: 'Wallet' };
+
+async function loadPayments() {
+  if (!state.trip || !state.token) return;
+  try {
+    const r = await api('GET', `/trips/${state.trip.id}/payments`);
+    state.trip.payments = { at: Date.now(), payments: r.payments, totals: r.totals };
+    save();
+  } catch { /* offline: keep the last saved list */ }
+  renderPayments();
+}
+
+function renderPayments() {
+  const box = $('payList');
+  if (!state.trip) return;
+  const cache = state.trip.payments;
+  const pending = state.trip.queue.filter((o) => o.type === 'payment').length;
+  const time = (iso) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const parts = [];
+  if (cache) {
+    const tot = cache.totals;
+    const methods = Object.entries(tot.byMethod).map(([m, v]) => `${METHOD_LABEL[m] ?? m} ${money(v.amountCents)}`).join(' | ');
+    parts.push(h('p', {}, h('strong', {}, `${tot.count} payments, ${money(tot.amountCents)}`), methods ? ` (${methods})` : '', tot.changeGivenCents ? ` | change given ${money(tot.changeGivenCents)}` : ''));
+    parts.push(h('div', { class: 'scroll' }, h('table', {},
+      h('thead', {}, h('tr', {}, ['Time', 'Ticket', 'Seat', 'Method', 'Paid', 'Change'].map((x) => h('th', {}, x)))),
+      h('tbody', {}, cache.payments.map((p) => h('tr', {}, [time(p.createdAt), p.ticketNo, p.seatNumber ? String(p.seatNumber) : 'Standing', METHOD_LABEL[p.method] ?? p.method, money(p.amountCents), p.changeCents ? money(p.changeCents) : '-'].map((x) => h('td', {}, x))))))));
+    if (!navigator.onLine) parts.push(h('p', { class: 'muted' }, `No connection: showing the list as of ${time(cache.at)}.`));
+  } else {
+    parts.push(h('p', { class: 'muted' }, 'No payments saved yet.'));
+  }
+  if (pending) parts.push(h('p', { class: 'msg' }, `${pending} payment(s) recorded on this phone are not synced yet. They appear here once they reach the server.`));
+  box.replaceChildren(...parts);
+}
+$('payRefresh').addEventListener('click', () => loadPayments());
 
 window.addEventListener('online', () => { render(); sync(); });
 window.addEventListener('offline', render);

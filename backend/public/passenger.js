@@ -41,6 +41,7 @@ function showTicket(t) {
   box.replaceChildren(
     Object.assign(document.createElement('h2'), { textContent: 'Your ticket' }),
     no,
+    TicketQr.draw(t.ticketNo),
     line('Bus', info.bus.registration),
     line('Seat', String(t.seatNumber)),
     line('Journey', `${t.boardStop} to ${t.alightStop}`),

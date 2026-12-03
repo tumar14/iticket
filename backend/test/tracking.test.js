@@ -238,3 +238,23 @@ test('revenue can be grouped by day, week (Monday start) or month; totals agree'
   }
   assert.equal((await api('GET', '/admin/reports/revenue?period=year', { token: s.owner })).status, 400);
 });
+
+test('owner payments list: newest first, totals by method, limit, company scoped, owner only', { skip }, async () => {
+  const r = (await api('GET', '/admin/payments', { token: s.owner })).json;
+  assert.ok(r.payments.length >= 1);
+  const p = r.payments[0];
+  assert.deepEqual([p.registration, p.recordedBy, p.method, p.ticketNo.startsWith('TK')], ['BUS 1', 'Con A', 'cash', true]);
+  assert.equal(r.totals.count, r.payments.length);
+  assert.equal(r.totals.byMethod.cash.amountCents, r.totals.amountCents);
+  assert.equal(r.truncated, false);
+
+  const one = (await api('GET', '/admin/payments?limit=1', { token: s.owner })).json;
+  assert.equal(one.payments.length, 1);
+  assert.equal(one.truncated, r.payments.length > 1, 'truncated only when more payments exist than the limit');
+  assert.equal((await api('GET', '/admin/payments?limit=0', { token: s.owner })).status, 400);
+  assert.equal((await api('GET', '/admin/payments?limit=abc', { token: s.owner })).status, 400);
+  assert.equal((await api('GET', '/admin/payments?from=2026-02-01T00:00:00Z&to=2026-01-01T00:00:00Z', { token: s.owner })).status, 400);
+  assert.equal((await api('GET', '/admin/payments?from=2020-01-01T00:00:00Z&to=2020-02-01T00:00:00Z', { token: s.owner })).json.payments.length, 0);
+  assert.deepEqual((await api('GET', '/admin/payments', { token: s.ownerB })).json.payments, []);
+  assert.equal((await api('GET', '/admin/payments', { token: s.con })).status, 403);
+});

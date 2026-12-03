@@ -112,3 +112,16 @@ test('expired sessions are purged at the next login and no longer work', { skip 
   assert.equal((await db.query(`SELECT 1 FROM sessions WHERE expires_at < now()`)).rowCount, 0);
   assert.equal((await db.query('SELECT 1 FROM sessions')).rowCount > 0, true);
 });
+
+test('trip payment history lists each payment with totals, company scoped', { skip }, async () => {
+  const r = await api('GET', `/trips/${s.tripId}/payments`, { token: s.a });
+  assert.equal(r.status, 200);
+  assert.equal(r.json.payments.length, 1);
+  const p = r.json.payments[0];
+  assert.equal(p.ticketNo, s.ticketNo);
+  assert.deepEqual([p.method, p.amountCents, p.tenderedCents, p.changeCents, p.seatNumber, p.recordedBy], ['cash', 2500, 2500, 0, 1, 'Con A']);
+  assert.deepEqual(r.json.totals, { count: 1, amountCents: 2500, tenderedCents: 2500, changeGivenCents: 0, byMethod: { cash: { count: 1, amountCents: 2500 } } });
+  assert.equal((await api('GET', `/trips/${s.tripId}/payments`, { token: s.b })).status, 404);
+  assert.equal((await api('GET', `/trips/${s.tripId}/payments`)).status, 401);
+  assert.equal((await api('GET', '/admin/payments', { token: s.a })).status, 403);
+});

@@ -46,6 +46,19 @@
       <div class="row"><button type="submit" id="aIssue" disabled>Issue ticket</button><button type="button" id="aCancel" class="secondary">Close</button></div>
     </form>
     <div class="card"><h2>Passengers</h2><div id="tickets"></div></div>
+    <div class="card" id="checkCard">
+      <h2>Check a ticket</h2>
+      <label for="ckNo">Ticket number (the 8 digits after TK)</label>
+      <div class="row"><input id="ckNo" inputmode="numeric" maxlength="10" autocomplete="off"><button id="ckBtn" type="button">Check</button></div>
+      <button id="ckScan" class="secondary hidden" type="button">Scan the ticket QR code</button>
+      <video id="ckVideo" class="scan-video hidden" playsinline muted></video>
+      <div id="ckResult"></div>
+    </div>
+    <div class="card">
+      <h2>Payments</h2>
+      <div id="payList"></div>
+      <button id="payRefresh" class="secondary" type="button">Refresh</button>
+    </div>
     <button id="completeBtn" class="danger" type="button">Close trip</button>
   </section>
 </main>

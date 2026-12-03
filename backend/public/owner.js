@@ -57,6 +57,21 @@ async function loadFleet() {
   ));
 }
 
+const METHOD_LABEL = { cash: 'Cash', mobile_money: 'Mobile money', card: 'Card', wallet: 'Wallet' };
+
+async function loadPayments() {
+  const r = await api('GET', '/admin/payments?limit=100');
+  const when = (iso) => new Date(iso).toLocaleString([], { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+  const methods = Object.entries(r.totals.byMethod).map(([m, v]) => `${METHOD_LABEL[m] ?? m} ${money(v.amountCents)}`).join(' | ') || 'none';
+  $('payments').replaceChildren(
+    h('p', {}, h('strong', {}, `${r.totals.count} payments, ${money(r.totals.amountCents)}`), ` (${methods})${r.truncated ? ' | showing the newest 100' : ''}`),
+    table(['When', 'Bus', 'Ticket', 'Seat', 'Method', 'Paid', 'Change', 'Recorded by'], r.payments.map((p) => [
+      when(p.createdAt), p.registration, p.ticketNo, p.seatNumber ? String(p.seatNumber) : 'Standing', METHOD_LABEL[p.method] ?? p.method,
+      money(p.amountCents), p.changeCents ? money(p.changeCents) : '-', p.recordedBy ?? '-',
+    ])),
+  );
+}
+
 let mapMounted = false;
 async function loadMap() {
   if (!mapMounted) { FleetMap.mount($('map')); mapMounted = true; }
@@ -91,7 +106,7 @@ function show() {
   const to = new Date();
   $('to').value ||= to.toISOString().slice(0, 10);
   $('from').value ||= new Date(to - 29 * 86400000).toISOString().slice(0, 10);
-  Promise.all([loadMap(), loadFleet(), loadReport()]).catch((e) => say(e.message, 'err'));
+  Promise.all([loadMap(), loadFleet(), loadPayments(), loadReport()]).catch((e) => say(e.message, 'err'));
   timer = setInterval(() => { loadFleet().catch(() => {}); loadMap().catch(() => {}); }, 15000);
 }
 
@@ -125,7 +140,7 @@ function openTab(name) {
   $('tabSetup').classList.toggle('active', name === 'setup');
   say('');
   if (name === 'setup') Setup.show({ api, h, say, money }, $('setup'));
-  else Promise.all([loadMap(), loadFleet(), loadReport()]).catch((e) => say(e.message, 'err'));
+  else Promise.all([loadMap(), loadFleet(), loadPayments(), loadReport()]).catch((e) => say(e.message, 'err'));
 }
 $('tabOverview').addEventListener('click', () => openTab('overview'));
 $('tabSetup').addEventListener('click', () => openTab('setup'));

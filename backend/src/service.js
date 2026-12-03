@@ -356,3 +356,48 @@ export async function busSeatContext(busToken, seatNumber) {
   if (!rows[0]) throw new HttpError(404, 'SEAT_NOT_FOUND', 'No such seat on this bus');
   return { companyId: ctx.companyId, tripId: ctx.tripId, seatId: rows[0].id };
 }
+
+// ---------- Payment history ----------
+
+const PAYMENT_SELECT = `
+  SELECT p.id, p.method, p.amount_cents AS "amountCents", p.tendered_cents AS "tenderedCents", p.change_cents AS "changeCents",
+         p.created_at AS "createdAt", t.ticket_no AS "ticketNo", s.seat_number AS "seatNumber", t.passenger_name AS "passengerName",
+         u.full_name AS "recordedBy", b.registration, r.name AS "route"
+    FROM payments p
+    JOIN tickets t ON t.id = p.ticket_id
+    JOIN trips tr ON tr.id = t.trip_id
+    JOIN buses b ON b.id = tr.bus_id
+    JOIN routes r ON r.id = tr.route_id
+    LEFT JOIN seats s ON s.id = t.seat_id
+    LEFT JOIN users u ON u.id = p.recorded_by`;
+
+function paymentTotals(rows) {
+  const byMethod = {};
+  for (const p of rows) {
+    const m = (byMethod[p.method] ??= { count: 0, amountCents: 0 });
+    m.count += 1;
+    m.amountCents += p.amountCents;
+  }
+  return {
+    count: rows.length,
+    amountCents: rows.reduce((n, p) => n + p.amountCents, 0),
+    tenderedCents: rows.reduce((n, p) => n + p.tenderedCents, 0),
+    changeGivenCents: rows.reduce((n, p) => n + p.changeCents, 0),
+    byMethod,
+  };
+}
+
+export async function tripPayments({ companyId, tripId }) {
+  await getTrip(pool, tripId, companyId);
+  const { rows } = await pool.query(`${PAYMENT_SELECT} WHERE t.trip_id = $1 AND p.company_id = $2 ORDER BY p.created_at, p.id`, [tripId, companyId]);
+  return { payments: rows, totals: paymentTotals(rows) };
+}
+
+export async function recentPayments({ companyId, from, to, limit }) {
+  const { rows } = await pool.query(
+    `${PAYMENT_SELECT} WHERE p.company_id = $1 AND p.created_at >= $2 AND p.created_at < $3 ORDER BY p.created_at DESC, p.id DESC LIMIT $4`,
+    [companyId, from, to, limit + 1],
+  );
+  const payments = rows.slice(0, limit);
+  return { payments, totals: paymentTotals(payments), truncated: rows.length > limit };
+}

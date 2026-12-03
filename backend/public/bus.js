@@ -88,6 +88,7 @@ function showTicket(t) {
   $('ticket').replaceChildren(
     Object.assign(document.createElement('h2'), { textContent: 'Your ticket' }),
     Object.assign(document.createElement('div'), { className: 'ticket no', textContent: t.ticketNo }),
+    TicketQr.draw(t.ticketNo),
     row('Bus', map.bus.registration), row('Seat', String(t.seatNumber)), row('Journey', `${t.boardStop} to ${t.alightStop}`),
     row('Fare', money(t.fareCents)), row('Payment', t.paid ? 'Paid' : `Pay the conductor ${money(t.dueCents)}`),
     Object.assign(document.createElement('p'), { className: 'muted', textContent: 'Show this screen to the conductor.' }),

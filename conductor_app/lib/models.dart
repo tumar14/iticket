@@ -213,7 +213,7 @@ class GpsPoint {
 }
 
 class TripState {
-  TripState({required this.pack, List<Ticket>? tickets, List<PendingOp>? queue, List<String>? rejected, List<GpsPoint>? gps})
+  TripState({required this.pack, List<Ticket>? tickets, List<PendingOp>? queue, List<String>? rejected, List<GpsPoint>? gps, this.payments})
       : tickets = tickets ?? [],
         queue = queue ?? [],
         rejected = rejected ?? [],
@@ -225,6 +225,7 @@ class TripState {
         queue: (j['queue'] as List).map((e) => PendingOp.fromJson(e as Map<String, dynamic>)).toList(),
         rejected: (j['rejected'] as List).cast<String>().toList(),
         gps: (j['gps'] as List).map((e) => GpsPoint.fromJson(e as Map<String, dynamic>)).toList(),
+        payments: j['payments'] == null ? null : PaymentHistory.fromJson(j['payments'] as Map<String, dynamic>),
       );
 
   final TripPack pack;
@@ -232,6 +233,7 @@ class TripState {
   final List<PendingOp> queue;
   final List<String> rejected;
   List<GpsPoint> gps;
+  PaymentHistory? payments;
 
   int get id => pack.tripId;
 
@@ -244,6 +246,7 @@ class TripState {
 
   Map<String, dynamic> toJson() => {
         'pack': pack.toJson(),
+        'payments': payments?.toJson(),
         'tickets': tickets.map((t) => t.toJson()).toList(),
         'queue': queue.map((o) => o.toJson()).toList(),
         'rejected': rejected,
@@ -308,6 +311,71 @@ class TicketCheck {
 
   bool get paid => paidCents >= fareCents;
   int get dueCents => paid ? 0 : fareCents - paidCents;
+}
+
+class PaymentRow {
+  const PaymentRow({required this.ticketNo, this.seatNumber, required this.method, required this.amountCents, required this.changeCents, required this.createdAt});
+  factory PaymentRow.fromJson(Map<String, dynamic> j) => PaymentRow(
+        ticketNo: j['ticketNo'] as String,
+        seatNumber: _iOrNull(j['seatNumber']),
+        method: j['method'] as String,
+        amountCents: _i(j['amountCents']),
+        changeCents: _i(j['changeCents']),
+        createdAt: DateTime.parse(j['createdAt'] as String),
+      );
+  final String ticketNo;
+  final int? seatNumber;
+  final String method;
+  final int amountCents;
+  final int changeCents;
+  final DateTime createdAt;
+  Map<String, dynamic> toJson() => {
+        'ticketNo': ticketNo,
+        'seatNumber': seatNumber,
+        'method': method,
+        'amountCents': amountCents,
+        'changeCents': changeCents,
+        'createdAt': createdAt.toUtc().toIso8601String(),
+      };
+}
+
+/// Payments for the trip as last fetched from the server, kept on the phone so it can still be read offline.
+class PaymentHistory {
+  const PaymentHistory({required this.rows, required this.amountCents, required this.changeGivenCents, required this.byMethod, required this.at});
+
+  factory PaymentHistory.fromServer(Map<String, dynamic> j, DateTime at) {
+    final totals = j['totals'] as Map<String, dynamic>;
+    final methods = totals['byMethod'] as Map<String, dynamic>;
+    return PaymentHistory(
+      rows: (j['payments'] as List).map((e) => PaymentRow.fromJson(e as Map<String, dynamic>)).toList(),
+      amountCents: _i(totals['amountCents']),
+      changeGivenCents: _i(totals['changeGivenCents']),
+      byMethod: {for (final e in methods.entries) e.key: _i((e.value as Map)['amountCents'])},
+      at: at,
+    );
+  }
+
+  factory PaymentHistory.fromJson(Map<String, dynamic> j) => PaymentHistory(
+        rows: (j['rows'] as List).map((e) => PaymentRow.fromJson(e as Map<String, dynamic>)).toList(),
+        amountCents: _i(j['amountCents']),
+        changeGivenCents: _i(j['changeGivenCents']),
+        byMethod: {for (final e in (j['byMethod'] as Map<String, dynamic>).entries) e.key: _i(e.value)},
+        at: DateTime.parse(j['at'] as String),
+      );
+
+  final List<PaymentRow> rows;
+  final int amountCents;
+  final int changeGivenCents;
+  final Map<String, int> byMethod;
+  final DateTime at;
+
+  Map<String, dynamic> toJson() => {
+        'rows': rows.map((r) => r.toJson()).toList(),
+        'amountCents': amountCents,
+        'changeGivenCents': changeGivenCents,
+        'byMethod': byMethod,
+        'at': at.toUtc().toIso8601String(),
+      };
 }
 
 class AlertPassenger {

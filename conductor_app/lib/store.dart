@@ -243,6 +243,27 @@ class ConductorStore extends ChangeNotifier {
     }
   }
 
+  /// Fetches the trip's payments from the server and keeps a copy on the phone for reading offline.
+  Future<void> refreshPayments() async {
+    final t = trip;
+    if (t == null) return;
+    try {
+      await _loadPayments(t);
+      notifyListeners();
+    } on OfflineException {
+      throw const ActionException('No connection. Showing the last saved list.');
+    } on RejectedException catch (e) {
+      throw ActionException(e.message);
+    }
+  }
+
+  Future<void> _loadPayments(TripState t) async {
+    t.payments = PaymentHistory.fromServer(await _api.get('/trips/${t.id}/payments'), _now());
+    await _save();
+  }
+
+  int get pendingPayments => trip?.queue.where((o) => o.type == 'payment').length ?? 0;
+
   void dismissRejection(int index) {
     trip!.rejected.removeAt(index);
     unawaited(_save());
@@ -326,6 +347,7 @@ class ConductorStore extends ChangeNotifier {
       await _flushGps(t);
       await _refreshFromServer(t);
       await _refreshAlerts(t);
+      await _loadPayments(t);
     } on OfflineException {
       // Everything stays queued on the phone and is retried on reconnect.
     } on RejectedException {

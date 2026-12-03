@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../fare.dart';
 import '../models.dart';
 import '../store.dart';
+import 'scan_screen.dart';
 
 const _reasons = {
   'CANCELLED': 'This ticket was cancelled',
@@ -12,8 +13,11 @@ const _reasons = {
 };
 
 class CheckTicketScreen extends StatefulWidget {
-  const CheckTicketScreen({super.key, required this.store});
+  const CheckTicketScreen({super.key, required this.store, this.scan = scanTicket});
   final ConductorStore store;
+
+  /// Reads a ticket number from the camera. Replaceable so tests can supply a number without a camera.
+  final Future<String?> Function(BuildContext) scan;
 
   @override
   State<CheckTicketScreen> createState() => _CheckTicketScreenState();
@@ -29,6 +33,13 @@ class _CheckTicketScreenState extends State<CheckTicketScreen> {
   void dispose() {
     _digits.dispose();
     super.dispose();
+  }
+
+  Future<void> _scan() async {
+    final code = await widget.scan(context);
+    if (code == null || !mounted) return;
+    setState(() => _digits.text = code.substring(2));
+    await _check();
   }
 
   Future<void> _check() async {
@@ -68,6 +79,8 @@ class _CheckTicketScreenState extends State<CheckTicketScreen> {
           ),
           const SizedBox(height: 8),
           FilledButton(onPressed: _digits.text.length == 8 && !_busy ? _check : null, child: Text(_busy ? 'Checking...' : 'Check')),
+          const SizedBox(height: 8),
+          OutlinedButton.icon(onPressed: _busy ? null : _scan, icon: const Icon(Icons.qr_code_scanner), label: const Text('Scan QR code')),
           if (_error != null)
             Card(color: scheme.errorContainer, margin: const EdgeInsets.only(top: 16), child: Padding(padding: const EdgeInsets.all(16), child: Text(_error!))),
           if (r != null) _ResultCard(result: r),

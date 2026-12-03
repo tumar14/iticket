@@ -47,6 +47,8 @@ export function createApp({ loginLimit = 10, publicLimit = 60 } = {}) {
   app.get('/b/:token', page('bus.html'));
   app.get('/conductor', page('conductor.html'));
   app.get('/owner', page('owner.html'));
+  // Browser build of the QR generator, served from our own origin so passengers' phones draw ticket codes locally.
+  app.get('/vendor/qrcode.js', (_req, res) => res.sendFile(fileURLToPath(new URL('../node_modules/qrcode-generator/dist/qrcode.js', import.meta.url))));
   app.get('/shared/fare.js', (_req, res) => res.sendFile(fileURLToPath(new URL('./fare.js', import.meta.url))));
   app.use(express.static(pages, { index: false, maxAge: 0 }));
 
@@ -111,6 +113,10 @@ export function createApp({ loginLimit = 10, publicLimit = 60 } = {}) {
 
   app.get('/trips/:id/alerts', requireAuth(...STAFF), async (req, res) => {
     res.json(await tracking.destinationAlerts({ companyId: req.user.companyId, tripId: v.id(req.params.id, 'id') }));
+  });
+
+  app.get('/trips/:id/payments', requireAuth(...STAFF), async (req, res) => {
+    res.json(await svc.tripPayments({ companyId: req.user.companyId, tripId: v.id(req.params.id, 'id') }));
   });
 
   app.post('/trips/:id/complete', requireAuth(...STAFF), async (req, res) => {
@@ -264,6 +270,14 @@ export function createApp({ loginLimit = 10, publicLimit = 60 } = {}) {
     const from = v.optionalDate(req.query.from, 'from') ?? new Date(to.getTime() - 30 * 86_400_000);
     const period = v.oneOf(req.query.period ?? 'day', 'period', PERIOD_NAMES);
     res.json(await reports.revenueReport(req.user.companyId, from, to, period));
+  });
+
+  adm.get('/payments', async (req, res) => {
+    const to = v.optionalDate(req.query.to, 'to') ?? new Date();
+    const from = v.optionalDate(req.query.from, 'from') ?? new Date(to.getTime() - 7 * 86_400_000);
+    const limit = req.query.limit == null ? 100 : v.int(Number(req.query.limit), 'limit', { min: 1, max: 500 });
+    if (!(to > from)) throw new HttpError(400, 'BAD_INPUT', 'to must be after from');
+    res.json(await svc.recentPayments({ companyId: req.user.companyId, from, to, limit }));
   });
 
   adm.get('/map', async (req, res) => {
