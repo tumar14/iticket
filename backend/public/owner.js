@@ -67,8 +67,8 @@ function renderTiles() {
     tile('Collected', t ? money(t.collectedCents) : '-', t ? `of ${money(t.expectedCents)} expected${methods ? `. ${methods}` : ''}` : ''),
     tile('Outstanding', t ? money(t.outstandingCents) : '-', t ? `${t.tickets - t.paidTickets} unpaid tickets` : ''),
     tile('Tickets', t ? String(t.tickets) : '-', t ? `${t.paidTickets} paid` : ''),
-    tile('Buses running', fleet ? String(fleet.filter((b) => b.tripId).length) : '-', fleet ? `of ${fleet.length} buses` : ''),
-    tile('Bus faults', counts ? String(counts.faults) : '-', counts ? (counts.busesOutOfService ? `${counts.busesOutOfService} out of service` : counts.faults ? 'all buses still running' : 'none open') : ''),
+    tile('Vehicles running', fleet ? String(fleet.filter((b) => b.tripId).length) : '-', fleet ? `of ${fleet.length} vehicles` : ''),
+    tile('Vehicle faults', counts ? String(counts.faults) : '-', counts ? (counts.busesOutOfService ? `${counts.busesOutOfService} out of service` : counts.faults ? 'all vehicles still running' : 'none open') : ''),
     tile('Open reports', counts ? String(counts.incidents + counts.lostProperty) : '-', counts ? `${counts.incidents} incidents, ${counts.lostProperty} lost items` : ''),
   );
 }
@@ -78,7 +78,7 @@ async function loadFleet() {
   latest.fleet = fleet;
   renderTiles();
   $('fleet').replaceChildren(table(
-    ['Bus', 'Status', 'Route', 'On board', 'Driver / Conductor', 'Last seen', 'Location'],
+    ['Vehicle', 'Status', 'Route', 'On board', 'Driver / Conductor', 'Last seen', 'Location'],
     fleet.map((b) => {
       const l = b.lastLocation;
       return [
@@ -91,7 +91,7 @@ async function loadFleet() {
   ));
 }
 
-const PAY_HEADS = ['When', 'Bus', 'Ticket', 'Seat', 'Method', 'Paid', 'Change', 'Recorded by'];
+const PAY_HEADS = ['When', 'Vehicle', 'Ticket', 'Seat', 'Method', 'Paid', 'Change', 'Recorded by'];
 async function loadPayments() {
   const r = await api('GET', '/admin/payments?limit=100');
   const when = (iso) => new Date(iso).toLocaleString([], { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
@@ -135,7 +135,7 @@ async function loadReport() {
   const chartOpts = (title) => ({ money, tick: moneyShort, title });
   $('report').replaceChildren(
     section(`Revenue by ${r.period}`, PERIOD_FIRST[r.period], r.byPeriod, (box) => Charts.stackedColumns(box, asRows(r.byPeriod, (x) => PERIOD_AXIS[r.period](x.name)), chartOpts('Revenue by period'))),
-    section('By bus', 'Bus', r.byBus, (box) => Charts.stackedBars(box, asRows(r.byBus), chartOpts('Revenue by bus'))),
+    section('By vehicle', 'Vehicle', r.byBus, (box) => Charts.stackedBars(box, asRows(r.byBus), chartOpts('Revenue by vehicle'))),
     section('By route', 'Route', r.byRoute, (box) => Charts.stackedBars(box, asRows(r.byRoute), chartOpts('Revenue by route'))),
     section('By conductor', 'Conductor', r.byConductor, (box) => Charts.stackedBars(box, asRows(r.byConductor), chartOpts('Revenue by conductor'))),
   );

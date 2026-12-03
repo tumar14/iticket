@@ -90,23 +90,23 @@ window.SeatEditor = (function () {
         rows[r][c] = null;
         return changed();
       }
-      if (seatTotal() >= LIMITS.seats) return notify(`A bus can have at most ${LIMITS.seats} seats.`);
+      if (seatTotal() >= LIMITS.seats) return notify(`A vehicle can have at most ${LIMITS.seats} seats.`);
       rows[r][c] = newSeat();
       changed();
     }
 
     function addRow() {
-      if (rows.length >= LIMITS.rows) return notify(`A bus can have at most ${LIMITS.rows} rows.`);
+      if (rows.length >= LIMITS.rows) return notify(`A vehicle can have at most ${LIMITS.rows} rows.`);
       const last = rows[rows.length - 1];
       const shape = last ? shapeOf(last) : Array.from({ length: cols }, (_, i) => (DEFAULT_ROW[i] === 's' || cols < 5 ? newSeat() : null));
-      if (seatTotal() + shape.filter(Boolean).length > LIMITS.seats) return notify(`A bus can have at most ${LIMITS.seats} seats.`);
+      if (seatTotal() + shape.filter(Boolean).length > LIMITS.seats) return notify(`A vehicle can have at most ${LIMITS.seats} seats.`);
       rows.push(shape);
       changed();
     }
 
     function copyRow(r) {
       const shape = shapeOf(rows[r]);
-      if (seatTotal() + shape.filter(Boolean).length > LIMITS.seats) return notify(`A bus can have at most ${LIMITS.seats} seats.`);
+      if (seatTotal() + shape.filter(Boolean).length > LIMITS.seats) return notify(`A vehicle can have at most ${LIMITS.seats} seats.`);
       rows.splice(r + 1, 0, shape);
       changed();
     }
@@ -122,8 +122,8 @@ window.SeatEditor = (function () {
     }
 
     function widen(by) {
-      if (by > 0 && cols >= LIMITS.cols) return notify(`A bus can be at most ${LIMITS.cols} columns wide.`);
-      if (by < 0 && (cols <= 1 || !lastColumnEmpty())) return notify('Take the seats out of the last column before making the bus narrower.');
+      if (by > 0 && cols >= LIMITS.cols) return notify(`A vehicle can be at most ${LIMITS.cols} columns wide.`);
+      if (by < 0 && (cols <= 1 || !lastColumnEmpty())) return notify('Take the seats out of the last column before making the vehicle narrower.');
       cols += by;
       for (const r of rows) { if (by > 0) r.push(null); else r.pop(); }
       changed();
@@ -146,9 +146,9 @@ window.SeatEditor = (function () {
       countEl);
 
     root.append(bar,
-      h('p', { className: 'muted center', textContent: 'Front of the bus (driver)' }),
+      h('p', { className: 'muted center', textContent: 'Front of the vehicle (driver)' }),
       grid,
-      h('p', { className: 'muted center', textContent: 'Back of the bus' }),
+      h('p', { className: 'muted center', textContent: 'Back of the vehicle' }),
       noteEl,
       h('p', { className: 'muted', textContent: 'Click a seat to take it out of its row. Click a + to put a seat there. Spaces with no seat show as the aisle on the passenger and conductor screens. Rows with no seats are left out.' }));
 

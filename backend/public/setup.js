@@ -10,7 +10,7 @@ window.Setup = (function () {
   let routeForFares = null;
   let generation = 0;
 
-  const SECTIONS = [['buses', 'Buses'], ['staff', 'Staff'], ['stops', 'Stops'], ['routes', 'Routes'], ['fares', 'Fares'], ['company', 'Company']];
+  const SECTIONS = [['buses', 'Vehicles'], ['staff', 'Staff'], ['stops', 'Stops'], ['routes', 'Routes'], ['fares', 'Fares'], ['company', 'Company']];
 
   let fieldCount = 0;
   const field = (label, input) => {
@@ -108,6 +108,37 @@ window.Setup = (function () {
   }
   const refresh = () => go(section);
 
+  // ---------- filters ----------
+
+  // The choices stay as they were while moving between sections, until the page is reloaded.
+  const filters = {
+    vehicles: { status: 'all', faults: 'all', text: '' },
+    staff: { role: 'all', status: 'all', vehicle: 'all', text: '' },
+    routes: { status: 'all', text: '' },
+    stops: { text: '' },
+  };
+  const matches = (text, fields) => {
+    const q = text.trim().toLowerCase();
+    return !q || fields.some((x) => String(x ?? '').toLowerCase().includes(q));
+  };
+
+  // Choices (chips) and a search box above a list. onChange is called after every change, and should redraw the list only.
+  function filterBar(state, groups, placeholder, onChange) {
+    const chipBox = ctx.h('div', { className: 'chip-groups' });
+    const drawChips = () => chipBox.replaceChildren(...groups.map((g) => ctx.h('div', { className: 'chip-group' },
+      ctx.h('span', { className: 'muted', textContent: g.label }),
+      ...g.options.map(([value, label]) => {
+        const chip = ctx.h('button', { type: 'button', className: `chip${state[g.key] === value ? ' on' : ''}`, textContent: label, onclick: () => { state[g.key] = value; drawChips(); onChange(); } });
+        chip.setAttribute('aria-pressed', String(state[g.key] === value));
+        return chip;
+      }))));
+    drawChips();
+    const search = input({ type: 'search', placeholder, value: state.text, className: 'filter-search' });
+    search.setAttribute('aria-label', placeholder);
+    search.oninput = () => { state.text = search.value; onChange(); };
+    return ctx.h('div', { className: 'filter-bar' }, chipBox, search);
+  }
+
   // ---------- photo ----------
 
   async function shrinkPhoto(file) {
@@ -140,7 +171,7 @@ window.Setup = (function () {
   function photoPicker({ url, onPick, onRemove }) {
     const holder = ctx.h('div', {});
     const file = input({ type: 'file', accept: 'image/*', className: 'hidden' });
-    const show = (src) => holder.replaceChildren(src ? ctx.h('img', { className: 'thumb', src, alt: 'Photo of the bus' }) : ctx.h('div', { className: 'thumb', textContent: 'No photo yet' }));
+    const show = (src) => holder.replaceChildren(src ? ctx.h('img', { className: 'thumb', src, alt: 'Photo of the vehicle' }) : ctx.h('div', { className: 'thumb', textContent: 'No photo yet' }));
     show(url);
     const remove = button('Remove photo', () => run(async () => { await onRemove(); show(null); remove.classList.add('hidden'); }, 'Photo removed'), 'secondary');
     remove.classList.toggle('hidden', !url);
@@ -187,9 +218,25 @@ window.Setup = (function () {
 
   async function busesList() {
     const buses = await ctx.api('GET', '/admin/buses');
+    const f = filters.vehicles;
+    const listBox = ctx.h('div', {});
+    const count = ctx.h('p', { className: 'muted' });
+    const draw = () => {
+      const shown = buses.filter((b) =>
+        (f.status === 'all' || (f.status === 'active') === b.active) &&
+        (f.faults === 'all' || (f.faults === 'out' ? b.outOfService : b.openFaults > 0)) &&
+        matches(f.text, [b.registration, b.make, b.model, b.routeName, b.driverName, b.standbyDriverName, ...b.conductors.map((c) => c.fullName)]));
+      count.textContent = shown.length === buses.length ? '' : `Showing ${shown.length} of ${buses.length}`;
+      listBox.replaceChildren(shown.length ? ctx.h('div', { className: 'bus-list' }, shown.map(busCard)) : ctx.h('p', { className: 'muted' }, 'No vehicles match these filters.'));
+    };
+    draw();
     return [
-      head(`Buses (${buses.length})`, button('Add a bus', () => { busView = { name: 'new' }; go('buses'); })),
-      buses.length ? ctx.h('div', { className: 'bus-list' }, buses.map(busCard)) : card('No buses yet', ctx.h('p', { className: 'muted' }, 'Add your first bus to start selling tickets. You will fill in its details, choose its crew and draw its seats.')),
+      head(`Vehicles (${buses.length})`, button('Add a vehicle', () => { busView = { name: 'new' }; go('buses'); })),
+      buses.length ? ctx.h('div', {}, filterBar(f, [
+        { key: 'status', label: 'Status', options: [['all', 'All'], ['active', 'In service'], ['inactive', 'Deactivated']] },
+        { key: 'faults', label: 'Faults', options: [['all', 'Any'], ['open', 'With open faults'], ['out', 'Out of service']] },
+      ], 'Search by registration, make, model, route or crew', draw), count, listBox)
+        : card('No vehicles yet', ctx.h('p', { className: 'muted' }, 'Add your first vehicle to start selling tickets. You will fill in its details, choose its crew and draw its seats.')),
     ];
   }
 
@@ -251,29 +298,29 @@ window.Setup = (function () {
       const p = await ctx.api('GET', `/admin/seat-pattern?layout=${encodeURIComponent(layout.value)}&count=${n}`);
       editor.load(p.columns, p.seats, true);
     });
-    const save = button('Add bus', () => run(async () => {
+    const save = button('Add vehicle', () => run(async () => {
       const seats = editor.getSeats();
-      if (!f.registration.value.trim()) throw new Error('Enter the bus registration number');
+      if (!f.registration.value.trim()) throw new Error('Enter the vehicle registration number');
       if (!seats.length) throw new Error('Draw at least one seat');
       const bus = await ctx.api('POST', '/admin/buses', { ...f.values(), ...crewBody(crew), routeId: idOrNull(route), seats });
-      let note = 'Bus added. Print its seat QR codes from the Seat plan section below.';
+      let note = 'Vehicle added. Print its seat QR codes from the Seat plan section below.';
       if (photo) {
-        try { await ctx.upload('PUT', `/admin/buses/${bus.id}/photo`, photo); } catch (err) { note = `Bus added, but the photo was not saved (${err.message}). You can add it again below.`; }
+        try { await ctx.upload('PUT', `/admin/buses/${bus.id}/photo`, photo); } catch (err) { note = `Vehicle added, but the photo was not saved (${err.message}). You can add it again below.`; }
       }
       busView = { name: 'bus', id: bus.id };
       await go('buses');
       ctx.say(note, 'ok');
     }));
     const preview = photoPicker({ url: null, onPick: (blob) => { photo = blob; }, onRemove: () => { photo = null; } });
-    const toList = () => button('Back to buses', () => { busView = { name: 'list' }; go('buses'); }, 'secondary');
+    const toList = () => button('Back to vehicles', () => { busView = { name: 'list' }; go('buses'); }, 'secondary');
     draw();
     return [
-      head('Add a bus', toList()),
+      head('Add a vehicle', toList()),
       ctx.h('div', { className: 'two-col' },
         card('Details', ...f.nodes),
-        card('Route and crew', ctx.h('p', { className: 'muted' }, 'Optional. Conductors can only start trips on the route assigned to the bus. A bus can have several conductors and a standby driver; when a bus has conductors, only they can start it (owners always can). Add people under Staff first.'),
+        card('Route and crew', ctx.h('p', { className: 'muted' }, 'Optional. Conductors can only start trips on the route assigned to the vehicle. A vehicle can have several conductors and a standby driver; when a vehicle has conductors, only they can start it (owners always can). Add people under Staff first.'),
           field('Route', route), ...crewFields(crew))),
-      card('Photo of the bus', ctx.h('p', { className: 'muted' }, 'Optional. Shown to you and to passengers who scan the door code. It is shrunk on this device before it is sent.'), preview),
+      card('Photo of the vehicle', ctx.h('p', { className: 'muted' }, 'Optional. Shown to you and to passengers who scan the door code. It is shrunk on this device before it is sent.'), preview),
       card('Seats',
         ctx.h('p', { className: 'muted' }, 'Choose how many seats and a starting layout, then adjust: remove a seat from any row, or add rows.'),
         ctx.h('div', { className: 'row' }, field('Number of seats', count), field('Starting layout', layout)),
@@ -287,7 +334,7 @@ window.Setup = (function () {
     const [buses, seatData, staff, routes, faults] = await Promise.all([ctx.api('GET', '/admin/buses'), ctx.api('GET', `/admin/buses/${id}/seats`), ctx.api('GET', '/admin/staff'), ctx.api('GET', '/admin/routes'), ctx.api('GET', `/admin/buses/${id}/faults`)]);
     const bus = buses.find((b) => b.id === id);
     if (!bus) { busView = { name: 'list' }; return busesList(); }
-    const back = button('Back to buses', () => { busView = { name: 'list' }; go('buses'); }, 'secondary');
+    const back = button('Back to vehicles', () => { busView = { name: 'list' }; go('buses'); }, 'secondary');
 
     const f = detailFields(bus);
     const details = ctx.h('form', {}, ...f.nodes, ctx.h('button', { type: 'submit', textContent: 'Save details' }));
@@ -296,13 +343,13 @@ window.Setup = (function () {
     const crew = crewSelects(staff, bus);
     const route = routeSelect(routes, bus.routeId);
     const crewCard = card('Route and crew',
-      ctx.h('p', { className: 'muted' }, 'Conductors can only start trips on the route assigned here. A bus can have several conductors, and when it has some, only they can start it. Owners can always start any bus on any route. The standby driver is offered to the conductor when a trip starts.'),
+      ctx.h('p', { className: 'muted' }, 'Conductors can only start trips on the route assigned here. A vehicle can have several conductors, and when it has some, only they can start it. Owners can always start any vehicle on any route. The standby driver is offered to the conductor when a trip starts.'),
       field('Route', route), ...crewFields(crew),
       ctx.h('div', { className: 'inline-actions' },
         button('Save route and crew', () => run(async () => { await ctx.api('PUT', `/admin/buses/${id}/route`, { routeId: idOrNull(route) }); await ctx.api('PUT', `/admin/buses/${id}/crew`, crewBody(crew)); await refresh(); ctx.say(`Saved for ${bus.registration}`, 'ok'); })),
         button('Manage staff', () => go('staff'), 'secondary')));
 
-    const photoCard = card('Photo of the bus', photoPicker({
+    const photoCard = card('Photo of the vehicle', photoPicker({
       url: bus.photoUrl,
       onPick: (blob) => ctx.upload('PUT', `/admin/buses/${id}/photo`, blob),
       onRemove: () => ctx.api('DELETE', `/admin/buses/${id}/photo`),
@@ -319,7 +366,7 @@ window.Setup = (function () {
     const pattern = select(LAYOUT_CHOICES, seatData.layout === 'custom' ? '2+2' : seatData.layout);
     const savePlan = button('Save seat plan', () => run(async () => {
       const seats = editor.getSeats();
-      if (!seats.length) throw new Error('A bus needs at least one seat');
+      if (!seats.length) throw new Error('A vehicle needs at least one seat');
       await ctx.api('PUT', `/admin/buses/${id}/layout`, { seats, renumber: renumber.checked && !editor.hasHistory() });
       await refresh();
       ctx.say(`Seat plan saved (${seats.length} seats). Print QR codes for any new seats.`, 'ok');
@@ -332,11 +379,11 @@ window.Setup = (function () {
         field('Pattern', pattern),
         button('Apply pattern', () => run(async () => { await ctx.api('PUT', `/admin/buses/${id}/layout`, { layout: pattern.value }); await refresh(); ctx.say('Pattern applied', 'ok'); }), 'secondary')));
 
-    const status = card('Status', ctx.h('p', { className: 'muted' }, bus.active ? 'The bus is in service. Deactivate it when it leaves the fleet; its history is kept.' : 'The bus is deactivated and cannot start trips.'),
+    const status = card('Status', ctx.h('p', { className: 'muted' }, bus.active ? 'The vehicle is in service. Deactivate it when it leaves the fleet; its history is kept.' : 'The vehicle is deactivated and cannot start trips.'),
       ctx.h('div', { className: 'inline-actions' },
-        button(bus.active ? 'Deactivate bus' : 'Reactivate bus', () => run(async () => { await ctx.api('PUT', `/admin/buses/${id}/active`, { active: !bus.active }); await refresh(); }), 'secondary'),
-        deleteButton(`bus ${bus.registration}`, () => ctx.api('DELETE', `/admin/buses/${id}`), () => { busView = { name: 'list' }; return go('buses'); })),
-      ctx.h('p', { className: 'muted' }, 'A bus can only be deleted if it has never run a trip. Otherwise deactivate it.'));
+        button(bus.active ? 'Deactivate vehicle' : 'Reactivate vehicle', () => run(async () => { await ctx.api('PUT', `/admin/buses/${id}/active`, { active: !bus.active }); await refresh(); }), 'secondary'),
+        deleteButton(`vehicle ${bus.registration}`, () => ctx.api('DELETE', `/admin/buses/${id}`), () => { busView = { name: 'list' }; return go('buses'); })),
+      ctx.h('p', { className: 'muted' }, 'A vehicle can only be deleted if it has never run a trip. Otherwise deactivate it.'));
 
     return [
       head(`${bus.registration}${bus.active ? '' : ' (deactivated)'}`, back),
@@ -349,7 +396,7 @@ window.Setup = (function () {
   // ---------- bus faults ----------
 
   const FAULT_STATUS = { open: 'Open', in_repair: 'Being repaired', resolved: 'Resolved' };
-  const SEVERITY = { minor: 'Minor: the bus can still run', out_of_service: 'Out of service: the bus cannot start trips' };
+  const SEVERITY = { minor: 'Minor: the vehicle can still run', out_of_service: 'Out of service: the vehicle cannot start trips' };
   const when = (iso) => new Date(iso).toLocaleString([], { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 
   function faultHistory(f) {
@@ -393,7 +440,7 @@ window.Setup = (function () {
         await refresh();
       }, 'Fault reported')));
     return card('Faults',
-      bus.outOfService ? ctx.h('p', {}, ctx.h('span', { className: 'pill warn', textContent: 'Out of service' }), ' This bus cannot start trips until the fault is resolved.') : ctx.h('p', { className: 'muted' }, active.length ? 'The bus can still run. Update the faults below as they are repaired.' : 'No open faults.'),
+      bus.outOfService ? ctx.h('p', {}, ctx.h('span', { className: 'pill warn', textContent: 'Out of service' }), ' This vehicle cannot start trips until the fault is resolved.') : ctx.h('p', { className: 'muted' }, active.length ? 'The vehicle can still run. Update the faults below as they are repaired.' : 'No open faults.'),
       ...active.map(faultItem),
       ctx.h('details', {}, ctx.h('summary', {}, 'Report a new fault'), form),
       done.length ? ctx.h('details', {}, ctx.h('summary', {}, `Resolved faults (${done.length})`), ...done.map(faultItem)) : '');
@@ -405,7 +452,7 @@ window.Setup = (function () {
     const sheet = ctx.h('div', { id: 'qrSheet', className: 'card' },
       ctx.h('div', { className: 'no-print' },
         ctx.h('h2', {}, `Seat QR codes: ${data.registration}`),
-        ctx.h('p', { className: 'muted' }, 'Print this page and stick one code on each seat. Each code only identifies the bus and seat; the fare is always worked out by the server.'),
+        ctx.h('p', { className: 'muted' }, 'Print this page and stick one code on each seat. Each code only identifies the vehicle and seat; the fare is always worked out by the server.'),
         button('Print', () => window.print())),
       ctx.h('div', { className: 'qr-grid' }, [doorCell(data), ...data.seats.map((s) => {
         const cell = ctx.h('div', { className: 'qr-cell' }, ctx.h('div', { className: 'seat-no' }, `Seat ${s.seatNumber}`));
@@ -439,59 +486,87 @@ window.Setup = (function () {
   async function staffPage() {
     const [staff, buses] = await Promise.all([ctx.api('GET', '/admin/staff'), ctx.api('GET', '/admin/buses')]);
     const activeBuses = buses.filter((b) => b.active);
+    const f = filters.staff;
 
     const roleLabel = { conductor: 'Conductor', driver: 'Driver', owner: 'Owner', admin: 'Admin' };
-    const busChoices = [['', '(no bus)'], ...activeBuses.map((b) => [b.id, b.registration])];
+    const busChoices = [['', '(no vehicle)'], ...activeBuses.map((b) => [b.id, b.registration])];
+    const placeLabel = { driver: 'main driver', standby: 'standby driver' };
+    const isCrew = (u) => u.role === 'conductor' || u.role === 'driver';
 
+    // Editing a person: their details and, for conductors and drivers, the vehicle they work on.
     const form = (u) => {
       const name = input({ maxLength: 100, required: true, value: u.fullName });
       const email = input({ type: 'email', maxLength: 200, value: u.email ?? '' });
       const phone = input({ maxLength: 30, value: u.phone ?? '' });
-      const f = ctx.h('form', { className: 'staff-edit' }, field('Full name', name), ctx.h('div', { className: 'row' }, field('Email', email), field('Phone', phone)),
+      const vehicle = select(busChoices, u.busId ?? '');
+      const place = u.role === 'driver' ? select([['driver', 'Main driver'], ['standby', 'Standby driver']], u.busRole === 'standby' ? 'standby' : 'driver') : null;
+      vehicle.disabled = !u.active;
+      if (place) place.disabled = !u.active;
+      const crewFields = isCrew(u) ? [
+        field('Works on vehicle', vehicle), place ? field('Place on the vehicle', place) : '',
+        ctx.h('p', { className: 'muted' }, u.active
+          ? 'A conductor joins the conductors of this vehicle (it can have several) and leaves their previous vehicle. A driver becomes its main or standby driver, replacing whoever held that place.'
+          : 'This person is deactivated, so they cannot be put on a vehicle. Reactivate them first.'),
+      ] : [];
+      const f2 = ctx.h('form', { className: 'staff-edit' }, field('Full name', name), ctx.h('div', { className: 'row' }, field('Email', email), field('Phone', phone)), ...crewFields,
         ctx.h('div', { className: 'inline-actions' }, ctx.h('button', { type: 'submit', textContent: 'Save' }), button('Cancel', () => { staffOpen = null; go('staff'); }, 'secondary')));
-      f.onsubmit = (e) => { e.preventDefault(); run(async () => { await ctx.api('PUT', `/admin/staff/${u.id}`, { fullName: name.value.trim(), email: optText(email.value) ?? undefined, phone: optText(phone.value) ?? undefined }); staffOpen = null; await refresh(); ctx.say('Saved', 'ok'); }); };
-      return f;
+      f2.onsubmit = (e) => {
+        e.preventDefault();
+        run(async () => {
+          await ctx.api('PUT', `/admin/staff/${u.id}`, { fullName: name.value.trim(), email: optText(email.value) ?? undefined, phone: optText(phone.value) ?? undefined });
+          const moved = isCrew(u) && u.active && ((vehicle.value || '') !== String(u.busId ?? '') || (place && vehicle.value && (place.value === 'standby') !== (u.busRole === 'standby')));
+          if (moved) await ctx.api('PUT', `/admin/staff/${u.id}/bus`, { busId: vehicle.value ? Number(vehicle.value) : null, standby: place ? place.value === 'standby' : undefined });
+          staffOpen = null;
+          await refresh();
+          ctx.say('Saved', 'ok');
+        });
+      };
+      return f2;
     };
     const passwordForm = (u) => {
       const pw = input({ type: 'password', minLength: 10, maxLength: 200, autocomplete: 'new-password', required: true });
-      const f = ctx.h('form', { className: 'staff-edit' }, field(`New password for ${u.fullName} (at least 10 characters)`, pw),
+      const f2 = ctx.h('form', { className: 'staff-edit' }, field(`New password for ${u.fullName} (at least 10 characters)`, pw),
         ctx.h('p', { className: 'muted' }, 'They are signed out everywhere and must sign in with the new password. Tell them in person, not by message.'),
         ctx.h('div', { className: 'inline-actions' }, ctx.h('button', { type: 'submit', textContent: 'Set password' }), button('Cancel', () => { staffOpen = null; go('staff'); }, 'secondary')));
-      f.onsubmit = (e) => { e.preventDefault(); run(async () => { await ctx.api('PUT', `/admin/staff/${u.id}/password`, { password: pw.value }); pw.value = ''; staffOpen = null; await refresh(); ctx.say(`Password changed for ${u.fullName}`, 'ok'); }); };
-      return f;
+      f2.onsubmit = (e) => { e.preventDefault(); run(async () => { await ctx.api('PUT', `/admin/staff/${u.id}/password`, { password: pw.value }); pw.value = ''; staffOpen = null; await refresh(); ctx.say(`Password changed for ${u.fullName}`, 'ok'); }); };
+      return f2;
     };
 
-    const rows = [];
-    for (const u of staff) {
-      const crewRole = u.role === 'conductor' || u.role === 'driver';
-      let bus = '';
-      if (crewRole) {
-        const pick = select(busChoices, u.busId ?? '');
-        const place = u.role === 'driver' ? select([['driver', 'Main driver'], ['standby', 'Standby driver']], u.busRole === 'standby' ? 'standby' : 'driver') : null;
-        pick.disabled = !u.active;
-        if (place) place.disabled = !u.active;
-        const save = () => run(async () => { await ctx.api('PUT', `/admin/staff/${u.id}/bus`, { busId: pick.value ? Number(pick.value) : null, standby: place ? place.value === 'standby' : undefined }); await refresh(); }, `${u.fullName} updated`);
-        pick.onchange = save;
-        if (place) place.onchange = () => { if (pick.value) save(); };
-        bus = ctx.h('div', { className: 'bus-pick' }, pick, place ?? '');
+    const listBox = ctx.h('div', { className: 'scroll staff-table' });
+    const count = ctx.h('p', { className: 'muted' });
+    const draw = () => {
+      const shown = staff.filter((u) =>
+        (f.role === 'all' || (f.role === 'owners' ? ['owner', 'admin'].includes(u.role) : u.role === f.role)) &&
+        (f.status === 'all' || (f.status === 'active') === u.active) &&
+        (f.vehicle === 'all' || (f.vehicle === 'assigned' ? !!u.busId : isCrew(u) && !u.busId)) &&
+        matches(f.text, [u.fullName, u.email, u.phone, u.busRegistration]));
+      count.textContent = shown.length === staff.length ? '' : `Showing ${shown.length} of ${staff.length}`;
+      const rows = [];
+      for (const u of shown) {
+        const actions = isCrew(u) ? ctx.h('div', { className: 'inline-actions' },
+          button('Edit', () => { staffOpen = { id: u.id, mode: 'edit' }; draw(); }, 'secondary'),
+          u.role === 'conductor' ? button('Password', () => { staffOpen = { id: u.id, mode: 'password' }; draw(); }, 'secondary') : '',
+          button(u.active ? 'Deactivate' : 'Reactivate', () => run(async () => { await ctx.api('PUT', `/admin/staff/${u.id}/active`, { active: !u.active }); await refresh(); }), 'secondary'),
+          deleteButton(u.fullName, () => ctx.api('DELETE', `/admin/staff/${u.id}`), refresh)) : '';
+        rows.push(ctx.h('tr', {},
+          ctx.h('td', {}, u.fullName), ctx.h('td', {}, roleLabel[u.role] ?? u.role), ctx.h('td', {}, [u.email, u.phone].filter(Boolean).join(' / ') || '-'),
+          ctx.h('td', {}, u.busRegistration ? `${u.busRegistration}${placeLabel[u.busRole] ? ` (${placeLabel[u.busRole]})` : ''}` : '-'),
+          ctx.h('td', {}, ctx.h('span', { className: `pill ${u.active ? 'ok' : 'warn'}`, textContent: u.active ? 'Active' : 'Deactivated' })),
+          ctx.h('td', {}, actions)));
+        if (staffOpen?.id === u.id) rows.push(ctx.h('tr', {}, ctx.h('td', { colSpan: 6 }, staffOpen.mode === 'password' ? passwordForm(u) : form(u))));
       }
-      const actions = crewRole ? ctx.h('div', { className: 'inline-actions' },
-        button('Edit', () => { staffOpen = { id: u.id, mode: 'edit' }; go('staff'); }, 'secondary'),
-        u.role === 'conductor' ? button('Password', () => { staffOpen = { id: u.id, mode: 'password' }; go('staff'); }, 'secondary') : '',
-        button(u.active ? 'Deactivate' : 'Reactivate', () => run(async () => { await ctx.api('PUT', `/admin/staff/${u.id}/active`, { active: !u.active }); await refresh(); }), 'secondary'),
-        deleteButton(u.fullName, () => ctx.api('DELETE', `/admin/staff/${u.id}`), refresh)) : '';
-      rows.push(ctx.h('tr', {},
-        ctx.h('td', {}, u.fullName), ctx.h('td', {}, roleLabel[u.role] ?? u.role), ctx.h('td', {}, [u.email, u.phone].filter(Boolean).join(' / ') || '-'),
-        ctx.h('td', {}, bus || (u.busRegistration ?? '-')),
-        ctx.h('td', {}, ctx.h('span', { className: `pill ${u.active ? 'ok' : 'warn'}`, textContent: u.active ? 'Active' : 'Deactivated' })),
-        ctx.h('td', {}, actions)));
-      if (staffOpen?.id === u.id) {
-        rows.push(ctx.h('tr', {}, ctx.h('td', { colSpan: 6 }, staffOpen.mode === 'password' ? passwordForm(u) : form(u))));
-      }
-    }
-    const list = ctx.h('div', { className: 'scroll staff-table' }, ctx.h('table', {},
-      ctx.h('thead', {}, ctx.h('tr', {}, ['Name', 'Role', 'Contact', 'Works on bus', 'Status', ''].map((x) => ctx.h('th', {}, x)))),
-      ctx.h('tbody', {}, rows)));
+      if (!rows.length) rows.push(ctx.h('tr', {}, ctx.h('td', { colSpan: 6, className: 'muted' }, staff.length ? 'No one matches these filters.' : 'Nothing added yet')));
+      listBox.replaceChildren(ctx.h('table', {},
+        ctx.h('thead', {}, ctx.h('tr', {}, ['Name', 'Role', 'Contact', 'Vehicle', 'Status', ''].map((x) => ctx.h('th', {}, x)))),
+        ctx.h('tbody', {}, rows)));
+    };
+    draw();
+
+    const bar = filterBar(f, [
+      { key: 'role', label: 'Role', options: [['all', 'All'], ['conductor', 'Conductors'], ['driver', 'Drivers'], ['owners', 'Owners']] },
+      { key: 'status', label: 'Status', options: [['all', 'All'], ['active', 'Active'], ['inactive', 'Deactivated']] },
+      { key: 'vehicle', label: 'Vehicle', options: [['all', 'All'], ['assigned', 'On a vehicle'], ['unassigned', 'Not on a vehicle']] },
+    ], 'Search by name, phone, email or vehicle', draw);
 
     const role = select([['conductor', 'Conductor (signs in to the app)'], ['driver', 'Driver (record only)']]);
     const name = input({ maxLength: 100, required: true });
@@ -499,14 +574,14 @@ window.Setup = (function () {
     const phone = input({ maxLength: 30 });
     const pw = input({ type: 'password', minLength: 10, autocomplete: 'new-password' });
     const pwField = field('Password (at least 10 characters)', pw);
-    const busPick = select([['', '(no bus yet)'], ...activeBuses.map((b) => [b.id, b.registration])]);
+    const busPick = select([['', '(no vehicle yet)'], ...activeBuses.map((b) => [b.id, b.registration])]);
     const placePick = select([['driver', 'Main driver'], ['standby', 'Standby driver']]);
-    const placeField = field('Place on the bus (drivers)', placePick);
+    const placeField = field('Place on the vehicle (drivers)', placePick);
     placeField.classList.toggle('hidden', role.value !== 'driver');
     role.onchange = () => { pwField.classList.toggle('hidden', role.value === 'driver'); placeField.classList.toggle('hidden', role.value !== 'driver'); };
     const add = ctx.h('form', { className: `card${addStaffOpen ? '' : ' hidden'}` }, ctx.h('h2', {}, 'Add staff'),
       ctx.h('p', { className: 'muted' }, 'Conductors sign in with their email or phone and password. Share the password in person, not by message.'),
-      field('Role', role), field('Full name', name), ctx.h('div', { className: 'row' }, field('Email', email), field('Phone', phone)), pwField, field('Works on bus', busPick), placeField,
+      field('Role', role), field('Full name', name), ctx.h('div', { className: 'row' }, field('Email', email), field('Phone', phone)), pwField, field('Works on vehicle', busPick), placeField,
       ctx.h('div', { className: 'inline-actions' }, ctx.h('button', { type: 'submit', textContent: 'Add staff member' }), button('Cancel', () => { addStaffOpen = false; add.classList.add('hidden'); }, 'secondary')));
     add.onsubmit = (e) => {
       e.preventDefault();
@@ -524,8 +599,8 @@ window.Setup = (function () {
     return [
       head(`Staff (${staff.length})`, button('Add staff', () => { addStaffOpen = true; add.classList.remove('hidden'); name.focus(); })),
       add,
-      ctx.h('div', { className: 'card' }, list,
-        ctx.h('p', { className: 'muted' }, 'A conductor joins the conductors of the bus you choose (a bus can have several) and leaves their previous bus. A driver becomes the main or standby driver of that bus, replacing whoever held that place. A deactivated person is taken off their bus and signed out. Only people with no trips, tickets or payments on record can be deleted.')),
+      ctx.h('div', { className: 'card' }, bar, count, listBox,
+        ctx.h('p', { className: 'muted' }, 'Use Edit to change someone\'s details or the vehicle they work on. A deactivated person is taken off their vehicle and signed out. Only people with no trips, tickets or payments on record can be deleted.')),
     ];
   }
 
@@ -547,8 +622,16 @@ window.Setup = (function () {
         await refresh();
       }, 'Stop added');
     };
-    return [card('Stops',
-      table(['Name', 'Latitude', 'Longitude', ''], stops.map((s) => [s.name, s.latitude ?? '-', s.longitude ?? '-', deleteButton(`stop ${s.name}`, () => ctx.api('DELETE', `/admin/stops/${s.id}`), refresh)])),
+    const sf = filters.stops;
+    const stopsBox = ctx.h('div', {});
+    const stopsCount = ctx.h('p', { className: 'muted' });
+    const drawStops = () => {
+      const shown = stops.filter((x) => matches(sf.text, [x.name]));
+      stopsCount.textContent = shown.length === stops.length ? '' : `Showing ${shown.length} of ${stops.length}`;
+      stopsBox.replaceChildren(table(['Name', 'Latitude', 'Longitude', ''], shown.map((x) => [x.name, x.latitude ?? '-', x.longitude ?? '-', deleteButton(`stop ${x.name}`, () => ctx.api('DELETE', `/admin/stops/${x.id}`), refresh)])));
+    };
+    drawStops();
+    return [card('Stops', filterBar(sf, [], 'Search stops', drawStops), stopsCount, stopsBox,
       ctx.h('h3', {}, 'Add a stop'), form)];
   }
 
@@ -565,7 +648,7 @@ window.Setup = (function () {
     };
     addRow(); addRow();
     const form = ctx.h('form', {}, field('Route name', name),
-      ctx.h('p', { className: 'muted' }, 'List the stops in order along the first direction of travel, with the distance in km from the first stop. Buses travelling the other way use the same list in reverse.'),
+      ctx.h('p', { className: 'muted' }, 'List the stops in order along the first direction of travel, with the distance in km from the first stop. Vehicles travelling the other way use the same list in reverse.'),
       rows,
       ctx.h('div', { className: 'inline-actions' },
         button('Add another stop', addRow, 'secondary'),
@@ -582,14 +665,22 @@ window.Setup = (function () {
         ctx.say('Route created. Now set its fares.', 'ok');
       });
     };
-    return [card('Routes',
-      table(['Route', 'Stops in order', ''], routes.map((r) => [
+    const rf = filters.routes;
+    const routeBox = ctx.h('div', {});
+    const routeCount = ctx.h('p', { className: 'muted' });
+    const drawRoutes = () => {
+      const shown = routes.filter((r) => (rf.status === 'all' || (rf.status === 'active') === r.active) && matches(rf.text, [r.name, ...r.stops.map((x) => x.name)]));
+      routeCount.textContent = shown.length === routes.length ? '' : `Showing ${shown.length} of ${routes.length}`;
+      routeBox.replaceChildren(table(['Route', 'Stops in order', ''], shown.map((r) => [
         ctx.h('span', {}, r.name, r.active ? '' : ctx.h('span', { className: 'pill warn', textContent: 'Deactivated' })),
         r.stops.map((s) => `${s.name} (${(s.distanceFromStartM / 1000).toFixed(1)} km)`).join(' > '),
         ctx.h('div', { className: 'inline-actions' },
           button(r.active ? 'Deactivate' : 'Reactivate', () => run(async () => { await ctx.api('PUT', `/admin/routes/${r.id}/active`, { active: !r.active }); await refresh(); }), 'secondary'),
           deleteButton(`route ${r.name}`, () => ctx.api('DELETE', `/admin/routes/${r.id}`), refresh)),
-      ])),
+      ])));
+    };
+    drawRoutes();
+    return [card('Routes', filterBar(rf, [{ key: 'status', label: 'Status', options: [['all', 'All'], ['active', 'In service'], ['inactive', 'Deactivated']] }], 'Search by route or stop name', drawRoutes), routeCount, routeBox,
       ctx.h('h3', {}, 'Add a route'), stops.length < 2 ? ctx.h('p', { className: 'muted' }, 'Add at least two stops first.') : form)];
   }
 
@@ -770,7 +861,7 @@ window.Setup = (function () {
 
     return [
       head('Company', ctx.h('span', { className: `pill ${co.status === 'active' ? 'ok' : 'warn'}`, textContent: co.status === 'active' ? 'Active' : co.status })),
-      ctx.h('p', { className: 'muted' }, 'Your company is separate from every other company on iTicket: only you and your staff can see your buses, routes, fares, tickets and payments.'),
+      ctx.h('p', { className: 'muted' }, 'Your company is separate from every other company on iTicket: only you and your staff can see your vehicles, routes, fares, tickets and payments.'),
       ctx.h('div', { className: 'two-col' }, card('Company details', companyForm), card('Your details', meForm)),
       ownersCard,
       card('Change your password', pwForm),
