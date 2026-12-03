@@ -120,3 +120,52 @@ export async function setFare(companyId, routeId, { stopAId, stopBId, amountCent
   }
 }
 
+
+const inUse = (message) => new HttpError(409, 'IN_USE', message);
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+// Removing a record is only allowed when nothing else points at it. Trips, tickets and payments are the company's
+// business records, so anything with that history is deactivated instead.
+export async function deleteRoute(companyId, routeId) {
+  await withTransaction(async (db) => {
+    const r = await db.query('SELECT name FROM routes WHERE id = $1 AND company_id = $2 FOR UPDATE', [routeId, companyId]);
+    if (!r.rows[0]) throw new HttpError(404, 'ROUTE_NOT_FOUND', 'Route not found');
+    const trips = (await db.query('SELECT count(*)::int AS n FROM trips WHERE route_id = $1', [routeId])).rows[0].n;
+    if (trips) throw inUse(`Route ${r.rows[0].name} has ${plural(trips, 'trip')} on record, so it cannot be deleted. Deactivate it instead; its history is kept.`);
+    await db.query('DELETE FROM routes WHERE id = $1', [routeId]);
+  });
+}
+
+export async function deleteStop(companyId, stopId) {
+  await withTransaction(async (db) => {
+    const s = await db.query('SELECT name FROM stops WHERE id = $1 AND company_id = $2 FOR UPDATE', [stopId, companyId]);
+    if (!s.rows[0]) throw new HttpError(404, 'STOP_NOT_FOUND', 'Stop not found');
+    const routes = (await db.query(
+      `SELECT DISTINCT r.name FROM route_stops rs JOIN routes r ON r.id = rs.route_id WHERE rs.stop_id = $1 ORDER BY r.name`, [stopId])).rows;
+    if (routes.length) throw inUse(`Stop ${s.rows[0].name} is on ${routes.length === 1 ? 'route' : 'routes'} ${routes.map((x) => x.name).join(', ')}. Delete ${routes.length === 1 ? 'that route' : 'those routes'} first.`);
+    const tickets = (await db.query('SELECT count(*)::int AS n FROM tickets WHERE board_stop_id = $1 OR alight_stop_id = $1', [stopId])).rows[0].n;
+    if (tickets) throw inUse(`Stop ${s.rows[0].name} appears on ${plural(tickets, 'ticket')} on record, so it cannot be deleted.`);
+    await db.query('DELETE FROM stops WHERE id = $1', [stopId]);
+  });
+}
+
+// A fare that tickets were sold on is kept as history. Deleting the newest fare of a pair reopens the one it replaced,
+// so a mistaken fare can be taken back.
+export async function deleteFare(companyId, routeId, fareId) {
+  await withTransaction(async (db) => {
+    await requireRoute(db, companyId, routeId);
+    const f = (await db.query('SELECT stop_a_id, stop_b_id, effective_from FROM fare_rules WHERE id = $1 AND route_id = $2 FOR UPDATE', [fareId, routeId])).rows[0];
+    if (!f) throw new HttpError(404, 'FARE_NOT_FOUND', 'Fare not found');
+    const sold = (await db.query('SELECT count(*)::int AS n FROM tickets WHERE fare_rule_id = $1', [fareId])).rows[0].n;
+    if (sold) throw inUse(`${plural(sold, 'ticket')} ${sold === 1 ? 'was' : 'were'} sold at this fare, so it cannot be deleted. Set a new fare instead; this one stays as history.`);
+    await db.query('DELETE FROM fare_rules WHERE id = $1', [fareId]);
+    await db.query(
+      `UPDATE fare_rules SET effective_to = NULL
+        WHERE route_id = $1 AND LEAST(stop_a_id, stop_b_id) = LEAST($2::bigint, $3::bigint) AND GREATEST(stop_a_id, stop_b_id) = GREATEST($2::bigint, $3::bigint)
+          AND effective_to = $4
+          AND NOT EXISTS (SELECT 1 FROM fare_rules n WHERE n.route_id = $1 AND n.effective_from >= $4
+                            AND LEAST(n.stop_a_id, n.stop_b_id) = LEAST($2::bigint, $3::bigint) AND GREATEST(n.stop_a_id, n.stop_b_id) = GREATEST($2::bigint, $3::bigint))`,
+      [routeId, f.stop_a_id, f.stop_b_id, f.effective_from],
+    );
+  });
+}

@@ -102,3 +102,22 @@ export async function setStaffActive(companyId, userId, active) {
     }
   });
 }
+
+// Someone who issued tickets, took payments, ran trips or filed reports stays on record: deactivate them instead.
+export async function deleteStaff(companyId, userId) {
+  await withTransaction(async (db) => {
+    const u = await crewMember(db, companyId, userId);
+    const name = (await db.query('SELECT full_name FROM users WHERE id = $1', [userId])).rows[0].full_name;
+    const used = (await db.query(
+      `SELECT (SELECT count(*) FROM trips WHERE driver_id = $1 OR conductor_id = $1)::int AS trips,
+              (SELECT count(*) FROM tickets WHERE issued_by = $1)::int AS tickets,
+              (SELECT count(*) FROM payments WHERE recorded_by = $1)::int AS payments,
+              (SELECT count(*) FROM incidents WHERE reported_by = $1)::int + (SELECT count(*) FROM lost_property WHERE reported_by = $1)::int AS reports,
+              (SELECT count(*) FROM payment_requests WHERE requested_by = $1)::int AS requests`, [userId])).rows[0];
+    if (Object.values(used).some((n) => n > 0)) {
+      throw new HttpError(409, 'IN_USE', `${name} has trips, tickets, payments or reports on record, so they cannot be deleted. Deactivate them instead; the history is kept.`);
+    }
+    await db.query(`UPDATE buses SET ${COLUMN[u.role]} = NULL WHERE company_id = $1 AND ${COLUMN[u.role]} = $2`, [companyId, userId]);
+    await db.query('DELETE FROM users WHERE id = $1', [userId]);
+  });
+}

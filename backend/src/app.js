@@ -264,6 +264,10 @@ export function createApp({ loginLimit = 10, publicLimit = 60, lostLimit = 10 } 
   adm.put('/buses/:id', async (req, res) => {
     res.json(await buses.updateBusDetails(req.user.companyId, v.id(req.params.id, 'id'), busDetails(v.body(req))));
   });
+  adm.delete('/buses/:id', async (req, res) => {
+    await buses.deleteBus(req.user.companyId, v.id(req.params.id, 'id'));
+    res.status(204).end();
+  });
   adm.put('/buses/:id/layout', async (req, res) => {
     const b = v.body(req);
     const change = b.seats == null
@@ -332,6 +336,18 @@ export function createApp({ loginLimit = 10, publicLimit = 60, lostLimit = 10 } 
     }));
   });
 
+  adm.delete('/stops/:id', async (req, res) => {
+    await admin.deleteStop(req.user.companyId, v.id(req.params.id, 'id'));
+    res.status(204).end();
+  });
+  adm.delete('/routes/:id', async (req, res) => {
+    await admin.deleteRoute(req.user.companyId, v.id(req.params.id, 'id'));
+    res.status(204).end();
+  });
+  adm.delete('/routes/:id/fares/:fareId', async (req, res) => {
+    await admin.deleteFare(req.user.companyId, v.id(req.params.id, 'id'), v.id(req.params.fareId, 'fareId'));
+    res.status(204).end();
+  });
   adm.get('/routes', async (req, res) => res.json(await admin.listRoutes(req.user.companyId)));
   adm.post('/routes', async (req, res) => {
     const b = v.body(req);
@@ -422,6 +438,10 @@ export function createApp({ loginLimit = 10, publicLimit = 60, lostLimit = 10 } 
   });
   adm.put('/staff/:id', async (req, res) => {
     res.json(await staff.updateStaff(req.user.companyId, v.id(req.params.id, 'id'), contact(v.body(req))));
+  });
+  adm.delete('/staff/:id', async (req, res) => {
+    await staff.deleteStaff(req.user.companyId, v.id(req.params.id, 'id'));
+    res.status(204).end();
   });
   adm.put('/staff/:id/password', async (req, res) => {
     await staff.resetStaffPassword(req.user.companyId, v.id(req.params.id, 'id'), v.password(v.body(req).password, 'password'));

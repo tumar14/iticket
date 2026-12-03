@@ -40,6 +40,29 @@ window.Setup = (function () {
     }
   }
 
+  // Two-step delete: the first click asks, the second does it. A refusal from the server is shown and the button resets.
+  function deleteButton(what, action, after) {
+    const box = ctx.h('span', { className: 'confirm-delete' });
+    const idle = () => box.replaceChildren(button('Delete', ask, 'secondary danger-text'));
+    function ask() {
+      box.replaceChildren(
+        ctx.h('span', { className: 'muted', textContent: `Delete ${what}? This cannot be undone.` }),
+        button('Yes, delete', async () => {
+          try {
+            await action();
+            await after();
+            ctx.say(`${what} deleted`, 'ok');
+          } catch (err) {
+            ctx.say(err.message, 'err');
+            idle();
+          }
+        }, 'danger'),
+        button('Cancel', idle, 'secondary'));
+    }
+    idle();
+    return box;
+  }
+
   const cents = (text) => {
     const n = Number(text);
     if (!Number.isFinite(n) || n < 0 || text === '') throw new Error('Enter the amount as a number, for example 25.50');
@@ -290,7 +313,10 @@ window.Setup = (function () {
         button('Apply pattern', () => run(async () => { await ctx.api('PUT', `/admin/buses/${id}/layout`, { layout: pattern.value }); await refresh(); ctx.say('Pattern applied', 'ok'); }), 'secondary')));
 
     const status = card('Status', ctx.h('p', { className: 'muted' }, bus.active ? 'The bus is in service. Deactivate it when it leaves the fleet; its history is kept.' : 'The bus is deactivated and cannot start trips.'),
-      button(bus.active ? 'Deactivate bus' : 'Reactivate bus', () => run(async () => { await ctx.api('PUT', `/admin/buses/${id}/active`, { active: !bus.active }); await refresh(); }), 'secondary'));
+      ctx.h('div', { className: 'inline-actions' },
+        button(bus.active ? 'Deactivate bus' : 'Reactivate bus', () => run(async () => { await ctx.api('PUT', `/admin/buses/${id}/active`, { active: !bus.active }); await refresh(); }), 'secondary'),
+        deleteButton(`bus ${bus.registration}`, () => ctx.api('DELETE', `/admin/buses/${id}`), () => { busView = { name: 'list' }; return go('buses'); })),
+      ctx.h('p', { className: 'muted' }, 'A bus can only be deleted if it has never run a trip. Otherwise deactivate it.'));
 
     return [
       head(`${bus.registration}${bus.active ? '' : ' (deactivated)'}`, back),
@@ -378,7 +404,8 @@ window.Setup = (function () {
       const actions = crewRole ? ctx.h('div', { className: 'inline-actions' },
         button('Edit', () => { staffOpen = { id: u.id, mode: 'edit' }; go('staff'); }, 'secondary'),
         u.role === 'conductor' ? button('Password', () => { staffOpen = { id: u.id, mode: 'password' }; go('staff'); }, 'secondary') : '',
-        button(u.active ? 'Deactivate' : 'Reactivate', () => run(async () => { await ctx.api('PUT', `/admin/staff/${u.id}/active`, { active: !u.active }); await refresh(); }), 'secondary')) : '';
+        button(u.active ? 'Deactivate' : 'Reactivate', () => run(async () => { await ctx.api('PUT', `/admin/staff/${u.id}/active`, { active: !u.active }); await refresh(); }), 'secondary'),
+        deleteButton(u.fullName, () => ctx.api('DELETE', `/admin/staff/${u.id}`), refresh)) : '';
       rows.push(ctx.h('tr', {},
         ctx.h('td', {}, u.fullName), ctx.h('td', {}, roleLabel[u.role] ?? u.role), ctx.h('td', {}, [u.email, u.phone].filter(Boolean).join(' / ') || '-'),
         ctx.h('td', {}, bus || (u.busRegistration ?? '-')),
@@ -421,7 +448,7 @@ window.Setup = (function () {
       head(`Staff (${staff.length})`, button('Add staff', () => { addStaffOpen = true; add.classList.remove('hidden'); name.focus(); })),
       add,
       ctx.h('div', { className: 'card' }, list,
-        ctx.h('p', { className: 'muted' }, 'Choosing a bus for someone puts them on that bus and takes them off their previous one. A deactivated person is taken off their bus and signed out.')),
+        ctx.h('p', { className: 'muted' }, 'Choosing a bus for someone puts them on that bus and takes them off their previous one. A deactivated person is taken off their bus and signed out. Only people with no trips, tickets or payments on record can be deleted.')),
     ];
   }
 
@@ -444,7 +471,7 @@ window.Setup = (function () {
       }, 'Stop added');
     };
     return [card('Stops',
-      table(['Name', 'Latitude', 'Longitude'], stops.map((s) => [s.name, s.latitude ?? '-', s.longitude ?? '-'])),
+      table(['Name', 'Latitude', 'Longitude', ''], stops.map((s) => [s.name, s.latitude ?? '-', s.longitude ?? '-', deleteButton(`stop ${s.name}`, () => ctx.api('DELETE', `/admin/stops/${s.id}`), refresh)])),
       ctx.h('h3', {}, 'Add a stop'), form)];
   }
 
@@ -482,7 +509,9 @@ window.Setup = (function () {
       table(['Route', 'Stops in order', ''], routes.map((r) => [
         ctx.h('span', {}, r.name, r.active ? '' : ctx.h('span', { className: 'pill warn', textContent: 'Deactivated' })),
         r.stops.map((s) => `${s.name} (${(s.distanceFromStartM / 1000).toFixed(1)} km)`).join(' > '),
-        button(r.active ? 'Deactivate' : 'Reactivate', () => run(async () => { await ctx.api('PUT', `/admin/routes/${r.id}/active`, { active: !r.active }); await refresh(); }), 'secondary'),
+        ctx.h('div', { className: 'inline-actions' },
+          button(r.active ? 'Deactivate' : 'Reactivate', () => run(async () => { await ctx.api('PUT', `/admin/routes/${r.id}/active`, { active: !r.active }); await refresh(); }), 'secondary'),
+          deleteButton(`route ${r.name}`, () => ctx.api('DELETE', `/admin/routes/${r.id}`), refresh)),
       ])),
       ctx.h('h3', {}, 'Add a route'), stops.length < 2 ? ctx.h('p', { className: 'muted' }, 'Add at least two stops first.') : form)];
   }
@@ -520,7 +549,9 @@ window.Setup = (function () {
     };
     const day = (iso) => (iso ? new Date(iso).toLocaleString() : '-');
     return [card('Fares', field('Route', picker),
-      table(['Between', 'Fare', 'Starts', 'Ends'], fares.map((f) => [`${f.stopA} and ${f.stopB}`, ctx.money(f.amountCents), day(f.effectiveFrom), f.effectiveTo ? day(f.effectiveTo) : 'In force'])),
+      table(['Between', 'Fare', 'Starts', 'Ends', ''], fares.map((f) => [`${f.stopA} and ${f.stopB}`, ctx.money(f.amountCents), day(f.effectiveFrom), f.effectiveTo ? day(f.effectiveTo) : 'In force',
+        deleteButton(`the ${ctx.money(f.amountCents)} fare for ${f.stopA} and ${f.stopB}`, () => ctx.api('DELETE', `/admin/routes/${route.id}/fares/${f.id}`), refresh)])),
+      ctx.h('p', { className: 'muted' }, 'A fare can be deleted only if no ticket was sold at it. Deleting the newest fare for two stops puts the one before it back in force.'),
       ctx.h('h3', {}, 'Set a fare'), form)];
   }
 

@@ -209,3 +209,19 @@ export async function busPhotoByToken(token) {
        FROM bus_photos p JOIN buses b ON b.id = p.bus_id WHERE b.qr_token = $1`, [token]);
   return rows[0] ?? null;
 }
+
+// A bus that has run trips or has reports against it is deactivated, not deleted. Its seats and photo go with it.
+export async function deleteBus(companyId, busId) {
+  await withTransaction(async (db) => {
+    const b = await db.query('SELECT registration FROM buses WHERE id = $1 AND company_id = $2 FOR UPDATE', [busId, companyId]);
+    if (!b.rows[0]) throw new HttpError(404, 'BUS_NOT_FOUND', 'Bus not found');
+    const used = (await db.query(
+      `SELECT (SELECT count(*) FROM trips WHERE bus_id = $1)::int AS trips,
+              (SELECT count(*) FROM incidents WHERE bus_id = $1)::int + (SELECT count(*) FROM lost_property WHERE bus_id = $1)::int AS reports`, [busId])).rows[0];
+    if (used.trips || used.reports) {
+      const parts = [used.trips && `${used.trips} ${used.trips === 1 ? 'trip' : 'trips'}`, used.reports && `${used.reports} ${used.reports === 1 ? 'report' : 'reports'}`].filter(Boolean).join(' and ');
+      throw conflict('IN_USE', `Bus ${b.rows[0].registration} has ${parts} on record, so it cannot be deleted. Deactivate it instead; its history is kept.`);
+    }
+    await db.query('DELETE FROM buses WHERE id = $1', [busId]);
+  });
+}
