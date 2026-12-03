@@ -160,3 +160,30 @@ test('admin-built data drives a real trip end to end', { skip }, async () => {
   assert.equal(info.json.seat.number, 1);
   assert.equal(info.json.stops.length, 3);
 });
+
+test('seat QR sheet: one link and QR image per seat, built from the public address, company scoped', { skip }, async () => {
+  const qr = await api('GET', `/admin/buses/${s.busId}/qr`, { token: s.a });
+  assert.equal(qr.status, 200);
+  assert.equal(qr.json.registration, 'SSD 473 AH');
+  assert.equal(qr.json.seats.length, 15);
+  const seats = (await api('GET', `/admin/buses/${s.busId}/seats`, { token: s.a })).json.seats;
+  const first = qr.json.seats[0];
+  assert.equal(first.seatNumber, 1);
+  assert.ok(first.url.endsWith(`/s/${encodeURIComponent(seats[0].qrToken)}`), first.url);
+  assert.match(first.url, /^http:\/\/127\.0\.0\.1:\d+\/s\//);
+  assert.ok(first.svg.startsWith('<svg'));
+  assert.ok(!/style=|<script/i.test(first.svg));
+  assert.equal(new Set(qr.json.seats.map((x) => x.svg)).size, 15);
+  assert.equal(qr.json.seats[2].blocked, true);
+
+  process.env.PUBLIC_BASE_URL = 'https://tickets.example.test/';
+  try {
+    const configured = (await api('GET', `/admin/buses/${s.busId}/qr`, { token: s.a })).json.seats[0].url;
+    assert.ok(configured.startsWith('https://tickets.example.test/s/'), configured);
+  } finally {
+    delete process.env.PUBLIC_BASE_URL;
+  }
+
+  assert.equal((await api('GET', `/admin/buses/${s.busId}/qr`, { token: s.b })).status, 404);
+  assert.equal((await api('GET', `/admin/buses/${s.busId}/qr`)).status, 401);
+});

@@ -38,6 +38,7 @@ Target: one Ubuntu 24.04 server running Node 24, PostgreSQL 16 or newer, nginx a
    sudo -u iticket bash -c 'set -a; . /etc/iticket/iticket.env; set +a; cd /opt/iticket/backend && node scripts/create-company.js "Company name" "Owner name" owner@example.com /etc/iticket/owner.password'
    sudo shred -u /etc/iticket/owner.password
    ```
+   After this the owner signs in at `https://iticket.example.com/owner` and uses the **Setup** tab to add buses (and print seat QR codes), stops, routes, fares and staff. Set `PUBLIC_BASE_URL` in `iticket.env` first so printed QR codes carry the right address.
 5. Start the service:
    ```bash
    sudo cp /opt/iticket/deploy/iticket.service /etc/systemd/system/

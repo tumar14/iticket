@@ -3,6 +3,7 @@ import express from 'express';
 import { login, logout, requireAuth } from './auth.js';
 import { errorHandler, HttpError } from './errors.js';
 import { rateLimit } from './ratelimit.js';
+import { publicBaseUrl, seatQrSvg } from './qr.js';
 import * as admin from './admin.js';
 import * as reports from './reports.js';
 import * as svc from './service.js';
@@ -158,6 +159,17 @@ export function createApp({ loginLimit = 10, publicLimit = 60 } = {}) {
     }));
   });
   adm.get('/buses/:id/seats', async (req, res) => res.json(await admin.listSeats(req.user.companyId, v.id(req.params.id, 'id'))));
+  adm.get('/buses/:id/qr', async (req, res) => {
+    const { registration, seats } = await admin.listSeats(req.user.companyId, v.id(req.params.id, 'id'));
+    const base = publicBaseUrl(req);
+    res.json({
+      registration,
+      seats: seats.map((s) => {
+        const url = `${base}/s/${encodeURIComponent(s.qrToken)}`;
+        return { seatNumber: s.seatNumber, blocked: s.blocked, url, svg: seatQrSvg(url) };
+      }),
+    });
+  });
   adm.put('/buses/:id/seats/:number/blocked', async (req, res) => {
     const b = v.body(req);
     if (typeof b.blocked !== 'boolean') throw new HttpError(400, 'BAD_INPUT', 'blocked: must be true or false');

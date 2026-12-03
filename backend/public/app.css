@@ -28,3 +28,9 @@ table { width:100%; border-collapse:collapse; font-size:.9rem; } th, td { text-a
 .hidden { display:none !important; }
 #msg { position:sticky; top:56px; z-index:4; }
 main.wide { max-width:960px; }
+.tabs { display:flex; gap:8px; margin:10px 0; } .tab { width:auto; margin:0; padding:6px 18px; background:transparent; color:var(--ink); border:1px solid var(--line); } .tab.active { background:var(--brand); color:var(--brand-ink); border-color:var(--brand); }
+.qr-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(180px,1fr)); gap:12px; }
+.qr-cell { border:1px solid var(--line); border-radius:8px; padding:8px; text-align:center; background:#fff; color:#000; break-inside:avoid; } .qr-cell svg { width:100%; height:auto; } .qr-cell .seat-no { font-size:1.4rem; font-weight:700; }
+.stop-row { display:flex; gap:8px; align-items:center; margin:6px 0; } .stop-row > * { margin:0; } .stop-row button { width:auto; }
+.inline-actions { display:flex; gap:8px; flex-wrap:wrap; } .inline-actions button { width:auto; margin-top:10px; }
+@media print { .no-print { display:none !important; } body { background:#fff; } .card { border:0; } #setup > :not(#qrSheet) { display:none !important; } }

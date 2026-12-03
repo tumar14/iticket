@@ -110,3 +110,15 @@ $('rangeForm').addEventListener('submit', (e) => { e.preventDefault(); loadRepor
 $('logoutBtn').addEventListener('click', async () => { try { await api('POST', '/auth/logout'); } catch { /* cleared locally */ } signOut(); });
 
 show();
+
+function openTab(name) {
+  $('overview').classList.toggle('hidden', name !== 'overview');
+  $('setup').classList.toggle('hidden', name !== 'setup');
+  $('tabOverview').classList.toggle('active', name === 'overview');
+  $('tabSetup').classList.toggle('active', name === 'setup');
+  say('');
+  if (name === 'setup') Setup.show({ api, h, say, money }, $('setup'));
+  else Promise.all([loadFleet(), loadReport()]).catch((e) => say(e.message, 'err'));
+}
+$('tabOverview').addEventListener('click', () => openTab('overview'));
+$('tabSetup').addEventListener('click', () => openTab('setup'));
