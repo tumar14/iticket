@@ -237,6 +237,65 @@ class TripState {
       };
 }
 
+class TicketCheck {
+  const TicketCheck({
+    required this.ticketNo,
+    required this.registration,
+    this.seatNumber,
+    required this.boardStop,
+    required this.alightStop,
+    required this.fareCents,
+    required this.paidCents,
+    required this.valid,
+    this.reason,
+    required this.fromPhone,
+  });
+
+  factory TicketCheck.fromServer(Map<String, dynamic> j) {
+    final t = j['ticket'] as Map<String, dynamic>;
+    return TicketCheck(
+      ticketNo: t['ticketNo'] as String,
+      registration: j['registration'] as String,
+      seatNumber: _iOrNull(t['seatNumber']),
+      boardStop: t['boardStop'] as String,
+      alightStop: t['alightStop'] as String,
+      fareCents: _i(t['fareCents']),
+      paidCents: _i(t['paidCents']),
+      valid: j['valid'] as bool,
+      reason: j['reason'] as String?,
+      fromPhone: false,
+    );
+  }
+
+  // Offline fallback: built from the ticket as last synced to this phone, so it may be out of date.
+  factory TicketCheck.fromPhone(Ticket t, TripPack pack) => TicketCheck(
+        ticketNo: t.ticketNo!,
+        registration: pack.registration,
+        seatNumber: t.seatNumber,
+        boardStop: pack.stopName(t.boardStopId),
+        alightStop: pack.stopName(t.alightStopId),
+        fareCents: t.fareCents,
+        paidCents: t.paidCents,
+        valid: t.status == 'issued',
+        reason: t.status == 'cancelled' ? 'CANCELLED' : t.status == 'completed' ? 'ALREADY_ALIGHTED' : null,
+        fromPhone: true,
+      );
+
+  final String ticketNo;
+  final String registration;
+  final int? seatNumber;
+  final String boardStop;
+  final String alightStop;
+  final int fareCents;
+  final int paidCents;
+  final bool valid;
+  final String? reason;
+  final bool fromPhone;
+
+  bool get paid => paidCents >= fareCents;
+  int get dueCents => paid ? 0 : fareCents - paidCents;
+}
+
 class AlertPassenger {
   const AlertPassenger({required this.ticketId, this.seatNumber, this.name});
   factory AlertPassenger.fromJson(Map<String, dynamic> j) =>

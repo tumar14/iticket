@@ -224,6 +224,25 @@ class ConductorStore extends ChangeNotifier {
     _enqueue(PendingOp(type: 'cancel', key: t.key));
   }
 
+  /// Asks the server; with no signal, falls back to tickets already synced to this phone.
+  Future<TicketCheck> checkTicket(String raw) async {
+    final no = raw.trim().toUpperCase();
+    if (!RegExp(r'^TK\d{8}$').hasMatch(no)) throw const ActionException('Ticket numbers look like TK00000123');
+    try {
+      return TicketCheck.fromServer(await _api.get('/tickets/verify/$no'));
+    } on OfflineException {
+      final t = trip;
+      if (t != null) {
+        for (final x in t.tickets) {
+          if (x.ticketNo == no) return TicketCheck.fromPhone(x, t.pack);
+        }
+      }
+      throw const ActionException('No connection, and this ticket is not saved on this phone.');
+    } on RejectedException catch (e) {
+      throw ActionException(e.status == 404 ? 'No such ticket for your company' : e.message);
+    }
+  }
+
   void dismissRejection(int index) {
     trip!.rejected.removeAt(index);
     unawaited(_save());

@@ -5,6 +5,7 @@ import '../fare.dart';
 import '../models.dart';
 import '../store.dart';
 import 'app.dart';
+import 'check_ticket_screen.dart';
 
 class TripScreen extends StatelessWidget {
   const TripScreen({super.key, required this.store});
@@ -26,6 +27,11 @@ class TripScreen extends StatelessWidget {
         title: Text('Bus ${pack.registration}'),
         actions: [
           Padding(padding: const EdgeInsets.only(right: 4), child: Center(child: _NetChip(store: store))),
+          IconButton(
+            tooltip: 'Check ticket',
+            icon: const Icon(Icons.fact_check_outlined),
+            onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => CheckTicketScreen(store: store))),
+          ),
           IconButton(tooltip: 'Sync now', icon: store.syncing ? const SizedBox.square(dimension: 20, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.sync), onPressed: store.syncing ? null : () => _syncNow(context)),
           PopupMenuButton<String>(
             onSelected: (v) => v == 'out' ? _signOut(context) : null,
