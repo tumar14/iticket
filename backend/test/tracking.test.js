@@ -216,7 +216,7 @@ test('owner map data: running buses with trail, route stops, company scoped, no 
   assert.deepEqual(Object.keys(bus.trail[0]).sort(), ['lat', 'lng']);
   assert.deepEqual(map.json.routes[bus.routeId].stops.map((x) => x.name), ['Mbabane', 'Manzini', 'Nhlangano']);
 
-  assert.deepEqual((await api('GET', '/admin/map', { token: s.ownerB })).json, { buses: [], routes: {}, tileUrl: null });
+  assert.deepEqual((await api('GET', '/admin/map', { token: s.ownerB })).json, { buses: [], routes: {}, tileUrl: null, attribution: null });
   assert.equal((await api('GET', '/admin/map', { token: s.con })).status, 403);
   assert.equal((await api('GET', '/admin/map')).status, 401);
 });
