@@ -535,6 +535,23 @@ export function createApp({ loginLimit = 10, publicLimit = 60, lostLimit = 10, r
     });
     res.status(204).end();
   });
+  // Co-owners: only an owner (not an admin) can add or deactivate another owner.
+  adm.get('/owners', requireAuth('owner'), async (req, res) => res.json(await company.listOwners(req.user.companyId)));
+  adm.post('/owners', requireAuth('owner'), async (req, res) => {
+    const b = v.body(req);
+    const email = v.optionalEmail(b.email, 'email');
+    if (!email) throw new HttpError(400, 'BAD_INPUT', 'email: is required, the new owner signs in with it');
+    res.status(201).json(await company.addOwner(req.user.companyId, {
+      fullName: v.text(b.fullName, 'fullName', { required: true, max: 100 }),
+      email, phone: v.text(b.phone, 'phone', { max: 30 }), password: v.password(b.password, 'password'),
+    }));
+  });
+  adm.put('/owners/:id/active', requireAuth('owner'), async (req, res) => {
+    const b = v.body(req);
+    if (typeof b.active !== 'boolean') throw new HttpError(400, 'BAD_INPUT', 'active: must be true or false');
+    await company.setOwnerActive(req.user.companyId, req.user.id, v.id(req.params.id, 'id'), b.active);
+    res.status(204).end();
+  });
   app.use('/admin', adm);
 
   // Conductors report a fault on their own bus; the owner follows it up in Setup.

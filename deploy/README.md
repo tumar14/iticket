@@ -121,3 +121,16 @@ sudo -u iticket bash -c 'set -a; . /etc/iticket/iticket.env; set +a; cd /opt/iti
 Before approving, phone the owner on the number they gave and ask to see their operating permit. `suspend <id>` signs the whole company out at once and stops its public seat pages; `reactivate <id>` turns it back on. Registration is limited to 5 attempts per hour per address.
 
 Each company only ever sees its own buses, staff, routes, fares, tickets and payments. Stop names, routes and fares are per company, so two companies can both have a "Mbabane" stop without affecting each other.
+
+## Owners: co-owners and forgotten passwords
+
+An owner can add co-owners (partners or managers) and deactivate them under **Setup, Company, Owners**. A co-owner can do everything the owner can. Nobody can deactivate themselves, and a company always keeps at least one active owner.
+
+If an owner is locked out, reset their password from the server. Write the new password to a file (mode 600) with an editor first, then:
+
+```bash
+sudo -u iticket bash -c 'set -a; . /etc/iticket/iticket.env; set +a; cd /opt/iticket/backend && node scripts/reset-owner-password.js owner@example.com /etc/iticket/reset.password'
+sudo shred -u /etc/iticket/reset.password
+```
+
+The owner is signed out everywhere. Confirm who is asking by phone before you reset anything, give the new password in person, and ask them to change it under Setup, Company. The script only works on owner and admin accounts; an owner resets staff passwords in Setup, Staff.

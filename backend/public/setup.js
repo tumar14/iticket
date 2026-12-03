@@ -690,6 +690,7 @@ window.Setup = (function () {
 
   async function companyPage() {
     const [co, me] = await Promise.all([ctx.api('GET', '/admin/company'), ctx.api('GET', '/admin/me')]);
+    const owners = me.role === 'owner' ? await ctx.api('GET', '/admin/owners') : null;
 
     const name = input({ maxLength: 100, required: true, value: co.name });
     const permit = input({ maxLength: 60, value: co.permitNumber ?? '' });
@@ -737,10 +738,41 @@ window.Setup = (function () {
       }, 'Password changed');
     };
 
+    // Co-owners: other people who can do everything the owner can.
+    let ownersCard = '';
+    if (owners) {
+      const name = input({ maxLength: 100, required: true });
+      const email = input({ type: 'email', maxLength: 200, required: true });
+      const phone = input({ maxLength: 30 });
+      const pw = input({ type: 'password', minLength: 10, maxLength: 200, autocomplete: 'new-password', required: true });
+      const form = ctx.h('form', {}, ctx.h('h3', {}, 'Add a co-owner'),
+        ctx.h('p', { className: 'muted' }, 'A co-owner can do everything you can: see all payments, change fares and staff, and add or deactivate other owners. Only add people you trust, and give them the password in person, not by message.'),
+        field('Full name', name), ctx.h('div', { className: 'row' }, field('Email (they sign in with it)', email), field('Phone', phone)),
+        field('Password (at least 10 characters)', pw), ctx.h('button', { type: 'submit', textContent: 'Add co-owner' }));
+      form.onsubmit = (e) => {
+        e.preventDefault();
+        run(async () => {
+          await ctx.api('POST', '/admin/owners', { fullName: name.value.trim(), email: email.value.trim(), phone: optText(phone.value) ?? undefined, password: pw.value });
+          pw.value = '';
+          await refresh();
+          ctx.say('Co-owner added', 'ok');
+        });
+      };
+      const rows = owners.map((o) => [
+        ctx.h('span', {}, o.fullName, o.id === me.id ? ctx.h('span', { className: 'pill', textContent: 'You' }) : ''),
+        [o.email, o.phone].filter(Boolean).join(' / ') || '-',
+        ctx.h('span', { className: `pill ${o.active ? 'ok' : 'warn'}`, textContent: o.active ? 'Active' : 'Deactivated' }),
+        o.id === me.id ? '' : button(o.active ? 'Deactivate' : 'Reactivate', () => run(async () => { await ctx.api('PUT', `/admin/owners/${o.id}/active`, { active: !o.active }); await refresh(); }), 'secondary'),
+      ]);
+      ownersCard = card('Owners', table(['Name', 'Contact', 'Status', ''], rows),
+        ctx.h('p', { className: 'muted' }, 'You cannot deactivate yourself; ask another owner. A deactivated owner is signed out at once. If an owner forgets their password, the platform operator can reset it.'), form);
+    }
+
     return [
       head('Company', ctx.h('span', { className: `pill ${co.status === 'active' ? 'ok' : 'warn'}`, textContent: co.status === 'active' ? 'Active' : co.status })),
       ctx.h('p', { className: 'muted' }, 'Your company is separate from every other company on iTicket: only you and your staff can see your buses, routes, fares, tickets and payments.'),
       ctx.h('div', { className: 'two-col' }, card('Company details', companyForm), card('Your details', meForm)),
+      ownersCard,
       card('Change your password', pwForm),
     ];
   }
