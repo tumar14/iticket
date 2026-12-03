@@ -91,3 +91,20 @@ Copy the new code, run `npm ci --omit=dev --ignore-scripts`, run the migration c
 - Fares: confirm with the Road Transportation Board which fares operators may set or change. Test fares in this repository are illustrative.
 - Personal data: passenger names, phone numbers and bus GPS history are personal data. Check retention, consent notices and access rules against the Data Protection Act, 2022.
 - Mobile money and card payments need their own provider agreements before they are added.
+
+## Test data on a development machine
+
+Never on the live server. `backend/scripts/demo-data.js` builds a small test company in an empty database: an owner, a conductor and a driver, four stops, one route with six made-up fares (not the approved tariff), and bus DEMO 001 with its crew. The passwords are random and go to a file you name; they are never printed.
+
+1. Create an empty database and apply the schema (set `PGUSER`, `PGDATABASE` and `PGPASSFILE` or `PGPASSWORD_FILE` for your local Postgres; the password stays in a file, never on the command line):
+   ```bash
+   cd backend && node src/migrate.js
+   ```
+2. Create the test company. The file must not exist yet:
+   ```bash
+   node scripts/demo-data.js ~/iticket-test-logins.txt
+   ```
+3. Start the server (`PORT=3100 node src/server.js`) and sign in with the addresses and passwords in that file: the owner at `/owner`, the conductor at `/conductor`.
+4. When finished, stop the server, drop the database and delete the file. To start again, make a new empty database and a new file.
+
+The script refuses to run with `NODE_ENV=production`, and refuses a database that already holds the test company.
