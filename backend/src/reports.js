@@ -147,10 +147,17 @@ export async function tripPack(companyId, tripId) {
 
 export async function setupOptions(user) {
   const companyId = user.companyId;
-  const [buses, routes, active] = await Promise.all([
-    pool.query('SELECT id, registration FROM buses WHERE company_id = $1 AND active ORDER BY registration', [companyId]),
+  const [buses, routes, active, drivers] = await Promise.all([
+    // A conductor only sees buses with no assigned conductor, or assigned to them.
+    pool.query(
+      `SELECT id, registration, driver_id AS "driverId" FROM buses
+        WHERE company_id = $1 AND active AND ($2::text <> 'conductor' OR conductor_id IS NULL OR conductor_id = $3::bigint)
+        ORDER BY registration`,
+      [companyId, user.role, user.id],
+    ),
     pool.query('SELECT id, name FROM routes WHERE company_id = $1 AND active ORDER BY name', [companyId]),
     pool.query("SELECT id FROM trips WHERE company_id = $1 AND conductor_id = $2 AND status = 'active' LIMIT 1", [companyId, user.id]),
+    pool.query("SELECT id, full_name AS \"fullName\" FROM users WHERE company_id = $1 AND role = 'driver' AND active ORDER BY full_name", [companyId]),
   ]);
-  return { buses: buses.rows, routes: routes.rows, activeTripId: active.rows[0]?.id ?? null };
+  return { buses: buses.rows, routes: routes.rows, drivers: drivers.rows, activeTripId: active.rows[0]?.id ?? null };
 }

@@ -14,6 +14,7 @@ class StartScreen extends StatefulWidget {
 
 class _StartScreenState extends State<StartScreen> {
   int? _bus;
+  int? _driver;
   int? _route;
   String _direction = 'outbound';
   bool _busy = false;
@@ -35,7 +36,7 @@ class _StartScreenState extends State<StartScreen> {
   Future<void> _start() async {
     setState(() => _busy = true);
     try {
-      await widget.store.startTrip(busId: _bus!, routeId: _route!, direction: _direction);
+      await widget.store.startTrip(busId: _bus!, routeId: _route!, direction: _direction, driverId: _driver);
     } on ActionException catch (e) {
       if (mounted) showError(context, e);
     } finally {
@@ -60,7 +61,22 @@ class _StartScreenState extends State<StartScreen> {
                   initialValue: _bus,
                   decoration: const InputDecoration(labelText: 'Bus', border: OutlineInputBorder()),
                   items: [for (final NamedItem b in o.buses) DropdownMenuItem(value: b.id, child: Text(b.label))],
-                  onChanged: (v) => setState(() => _bus = v),
+                  onChanged: (v) => setState(() {
+                    _bus = v;
+                    // Pre-select the bus's usual driver; the conductor can change it.
+                    _driver = o.buses.where((b) => b.id == v).map((b) => b.defaultDriverId).firstOrNull;
+                  }),
+                ),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<int?>(
+                  key: ValueKey('driver-$_bus'),
+                  initialValue: _driver,
+                  decoration: const InputDecoration(labelText: 'Driver', border: OutlineInputBorder()),
+                  items: [
+                    const DropdownMenuItem<int?>(value: null, child: Text('(no driver)')),
+                    for (final NamedItem d in o.drivers) DropdownMenuItem<int?>(value: d.id, child: Text(d.label)),
+                  ],
+                  onChanged: (v) => setState(() => _driver = v),
                 ),
                 const SizedBox(height: 12),
                 DropdownButtonFormField<int>(

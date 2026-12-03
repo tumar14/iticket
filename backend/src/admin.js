@@ -34,11 +34,37 @@ export async function createBus(companyId, { registration, seatCount, standingCa
 
 export async function listBuses(companyId) {
   const { rows } = await pool.query(
-    `SELECT id, registration, seat_count AS "seatCount", standing_capacity AS "standingCapacity", active
-       FROM buses WHERE company_id = $1 ORDER BY registration`,
+    `SELECT b.id, b.registration, b.seat_count AS "seatCount", b.standing_capacity AS "standingCapacity", b.active,
+            b.driver_id AS "driverId", d.full_name AS "driverName", b.conductor_id AS "conductorId", c.full_name AS "conductorName"
+       FROM buses b LEFT JOIN users d ON d.id = b.driver_id LEFT JOIN users c ON c.id = b.conductor_id
+      WHERE b.company_id = $1 ORDER BY b.registration`,
     [companyId],
   );
   return rows;
+}
+
+// Null clears the assignment. Staff must belong to the same company, be active and have the matching role.
+export async function setBusCrew(companyId, busId, { driverId, conductorId }) {
+  return withTransaction(async (db) => {
+    const bus = await db.query('SELECT id FROM buses WHERE id = $1 AND company_id = $2 FOR UPDATE', [busId, companyId]);
+    if (!bus.rows[0]) throw new HttpError(404, 'BUS_NOT_FOUND', 'Bus not found');
+    for (const [id, role, code] of [[driverId, 'driver', 'DRIVER_NOT_FOUND'], [conductorId, 'conductor', 'CONDUCTOR_NOT_FOUND']]) {
+      if (id == null) continue;
+      const u = await db.query(`SELECT id FROM users WHERE id = $1 AND company_id = $2 AND role = $3 AND active`, [id, companyId, role]);
+      if (!u.rows[0]) throw new HttpError(422, code, `No active ${role} with that id`);
+    }
+    await db.query('UPDATE buses SET driver_id = $2, conductor_id = $3 WHERE id = $1', [busId, driverId, conductorId]);
+  });
+}
+
+export async function setBusActive(companyId, busId, active) {
+  const { rowCount } = await pool.query('UPDATE buses SET active = $3 WHERE id = $1 AND company_id = $2', [busId, companyId, active]);
+  if (!rowCount) throw new HttpError(404, 'BUS_NOT_FOUND', 'Bus not found');
+}
+
+export async function setRouteActive(companyId, routeId, active) {
+  const { rowCount } = await pool.query('UPDATE routes SET active = $3 WHERE id = $1 AND company_id = $2', [routeId, companyId, active]);
+  if (!rowCount) throw new HttpError(404, 'ROUTE_NOT_FOUND', 'Route not found');
 }
 
 export async function listSeats(companyId, busId) {

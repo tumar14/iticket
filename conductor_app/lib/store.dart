@@ -129,9 +129,9 @@ class ConductorStore extends ChangeNotifier {
     }
   }
 
-  Future<void> startTrip({required int busId, required int routeId, required String direction}) async {
+  Future<void> startTrip({required int busId, required int routeId, required String direction, int? driverId}) async {
     try {
-      final t = await _api.post('/trips', {'busId': busId, 'routeId': routeId, 'direction': direction});
+      final t = await _api.post('/trips', {'busId': busId, 'routeId': routeId, 'direction': direction, 'driverId': ?driverId});
       await _openTrip((t['id'] as num).toInt());
       notifyListeners();
     } on OfflineException {

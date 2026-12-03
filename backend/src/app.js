@@ -159,6 +159,26 @@ export function createApp({ loginLimit = 10, publicLimit = 60 } = {}) {
     }));
   });
   adm.get('/buses/:id/seats', async (req, res) => res.json(await admin.listSeats(req.user.companyId, v.id(req.params.id, 'id'))));
+  adm.put('/buses/:id/crew', async (req, res) => {
+    const b = v.body(req);
+    await admin.setBusCrew(req.user.companyId, v.id(req.params.id, 'id'), {
+      driverId: v.optionalId(b.driverId, 'driverId'),
+      conductorId: v.optionalId(b.conductorId, 'conductorId'),
+    });
+    res.status(204).end();
+  });
+  adm.put('/buses/:id/active', async (req, res) => {
+    const b = v.body(req);
+    if (typeof b.active !== 'boolean') throw new HttpError(400, 'BAD_INPUT', 'active: must be true or false');
+    await admin.setBusActive(req.user.companyId, v.id(req.params.id, 'id'), b.active);
+    res.status(204).end();
+  });
+  adm.put('/routes/:id/active', async (req, res) => {
+    const b = v.body(req);
+    if (typeof b.active !== 'boolean') throw new HttpError(400, 'BAD_INPUT', 'active: must be true or false');
+    await admin.setRouteActive(req.user.companyId, v.id(req.params.id, 'id'), b.active);
+    res.status(204).end();
+  });
   adm.get('/buses/:id/qr', async (req, res) => {
     const { registration, seats } = await admin.listSeats(req.user.companyId, v.id(req.params.id, 'id'));
     const base = publicBaseUrl(req);

@@ -321,19 +321,22 @@ class TripAlert {
 }
 
 class SetupOptions {
-  const SetupOptions({required this.buses, required this.routes, this.activeTripId});
+  const SetupOptions({required this.buses, required this.routes, this.drivers = const [], this.activeTripId});
   factory SetupOptions.fromJson(Map<String, dynamic> j) => SetupOptions(
-        buses: (j['buses'] as List).map((e) => NamedItem(_i((e as Map)['id']), e['registration'] as String)).toList(),
+        buses: (j['buses'] as List).map((e) => NamedItem(_i((e as Map)['id']), e['registration'] as String, defaultDriverId: _iOrNull(e['driverId']))).toList(),
         routes: (j['routes'] as List).map((e) => NamedItem(_i((e as Map)['id']), e['name'] as String)).toList(),
+        drivers: ((j['drivers'] as List?) ?? const []).map((e) => NamedItem(_i((e as Map)['id']), e['fullName'] as String)).toList(),
         activeTripId: _iOrNull(j['activeTripId']),
       );
   final List<NamedItem> buses;
   final List<NamedItem> routes;
+  final List<NamedItem> drivers;
   final int? activeTripId;
 }
 
 class NamedItem {
-  const NamedItem(this.id, this.label);
+  const NamedItem(this.id, this.label, {this.defaultDriverId});
   final int id;
   final String label;
+  final int? defaultDriverId;
 }

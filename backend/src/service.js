@@ -39,10 +39,15 @@ async function getTrip(db, tripId, companyId) {
 export async function startTrip(user, { busId, routeId, direction, driverId }) {
   try {
     return await withTransaction(async (db) => {
-      const bus = await db.query('SELECT id FROM buses WHERE id = $1 AND company_id = $2 AND active', [busId, user.companyId]);
+      const bus = await db.query('SELECT id, driver_id, conductor_id FROM buses WHERE id = $1 AND company_id = $2 AND active', [busId, user.companyId]);
       const route = await db.query('SELECT id FROM routes WHERE id = $1 AND company_id = $2 AND active', [routeId, user.companyId]);
       if (!bus.rows[0]) throw new HttpError(404, 'BUS_NOT_FOUND', 'Bus not found');
       if (!route.rows[0]) throw new HttpError(404, 'ROUTE_NOT_FOUND', 'Route not found');
+      const assigned = bus.rows[0].conductor_id;
+      if (user.role === 'conductor' && assigned != null && assigned !== user.id) {
+        throw new HttpError(403, 'NOT_ASSIGNED', 'This bus is assigned to another conductor');
+      }
+      driverId = driverId ?? bus.rows[0].driver_id;
       if (driverId != null) {
         const d = await db.query(`SELECT id FROM users WHERE id = $1 AND company_id = $2 AND role = 'driver' AND active`, [driverId, user.companyId]);
         if (!d.rows[0]) throw new HttpError(404, 'DRIVER_NOT_FOUND', 'Driver not found');

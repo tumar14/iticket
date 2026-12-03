@@ -41,7 +41,30 @@ window.Setup = (function () {
 
   // ---------- buses and QR codes ----------
 
-  function busesCard(buses) {
+  function busRow(b, staff) {
+    const pick = (role, current) => {
+      const el = select([['', '(none)'], ...staff.filter((u) => u.role === role && u.active).map((u) => [u.id, u.fullName])]);
+      el.value = current == null ? '' : String(current);
+      return el;
+    };
+    const driver = pick('driver', b.driverId);
+    const conductor = pick('conductor', b.conductorId);
+    const save = button('Save crew', () => run(async () => {
+      await ctx.api('PUT', `/admin/buses/${b.id}/crew`, { driverId: driver.value ? Number(driver.value) : null, conductorId: conductor.value ? Number(conductor.value) : null });
+      await load();
+    }, `Crew saved for ${b.registration}`), 'secondary');
+    const toggle = button(b.active ? 'Deactivate' : 'Reactivate', () => run(async () => {
+      await ctx.api('PUT', `/admin/buses/${b.id}/active`, { active: !b.active });
+      await load();
+    }), 'secondary');
+    return [
+      ctx.h('span', {}, b.registration, b.active ? '' : ctx.h('span', { className: 'pill warn', textContent: 'Deactivated' })),
+      `${b.seatCount} + ${b.standingCapacity}`, driver, conductor,
+      ctx.h('div', { className: 'inline-actions' }, save, button('Seat QR codes', () => run(() => showQr(b.id)), 'secondary'), toggle),
+    ];
+  }
+
+  function busesCard(buses, staff) {
     const reg = input({ maxLength: 20, required: true });
     const seats = input({ type: 'number', min: 1, max: 100, value: '15' });
     const standing = input({ type: 'number', min: 0, max: 100, value: '0' });
@@ -57,7 +80,8 @@ window.Setup = (function () {
       }, 'Bus added. Print its seat QR codes below.');
     };
     return card('Buses',
-      table(['Registration', 'Seats', 'Standing', ''], buses.map((b) => [b.registration, String(b.seatCount), String(b.standingCapacity), button('Seat QR codes', () => run(() => showQr(b.id)), 'secondary')])),
+      ctx.h('p', { className: 'muted' }, 'A bus with an assigned conductor can only be started by that conductor (owners can always start it). The assigned driver is filled in when a trip starts.'),
+      table(['Registration', 'Seats + standing', 'Driver', 'Conductor', ''], buses.map((b) => busRow(b, staff))),
       ctx.h('h3', {}, 'Add a bus'), form);
   }
 
@@ -136,7 +160,11 @@ window.Setup = (function () {
       }, 'Route created. Now set its fares below.');
     };
     return card('Routes',
-      table(['Route', 'Stops in order'], routes.map((r) => [r.name, r.stops.map((s) => `${s.name} (${(s.distanceFromStartM / 1000).toFixed(1)} km)`).join(' > ')])),
+      table(['Route', 'Stops in order', ''], routes.map((r) => [
+        ctx.h('span', {}, r.name, r.active ? '' : ctx.h('span', { className: 'pill warn', textContent: 'Deactivated' })),
+        r.stops.map((s) => `${s.name} (${(s.distanceFromStartM / 1000).toFixed(1)} km)`).join(' > '),
+        button(r.active ? 'Deactivate' : 'Reactivate', () => run(async () => { await ctx.api('PUT', `/admin/routes/${r.id}/active`, { active: !r.active }); await load(); }), 'secondary'),
+      ])),
       ctx.h('h3', {}, 'Add a route'), stops.length < 2 ? ctx.h('p', { className: 'muted' }, 'Add at least two stops first.') : form);
   }
 
@@ -217,7 +245,7 @@ window.Setup = (function () {
       ctx.api('GET', '/admin/buses'), ctx.api('GET', '/admin/stops'), ctx.api('GET', '/admin/routes'), ctx.api('GET', '/admin/staff'),
     ]);
     const fares = await faresCard(routes);
-    root.replaceChildren(busesCard(buses), stopsCard(stops), routesCard(routes, stops), fares, staffCard(staff));
+    root.replaceChildren(busesCard(buses, staff), stopsCard(stops), routesCard(routes, stops), fares, staffCard(staff));
     if (keepQr) root.append(keepQr);
   }
 

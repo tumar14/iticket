@@ -10,6 +10,7 @@ let syncing = false;
 let alerts = [];
 let addSeat; // undefined = form closed, null = standing, object = seat
 let openCollect = null;
+let startOptions = null;
 
 function load() {
   try { return JSON.parse(localStorage.getItem(KEY)) ?? {}; } catch { return {}; }
@@ -380,15 +381,28 @@ async function afterLogin() {
   if (state.trip) { sync(); return; }
   const o = await api('GET', '/setup-options');
   if (o.activeTripId) { await openTrip(o.activeTripId); render(); sync(); return; }
+  startOptions = o;
   options($('bus'), o.buses.map((b) => [b.id, b.registration]));
   options($('route'), o.routes.map((r) => [r.id, r.name]));
+  options($('driver'), o.drivers.map((d) => [d.id, d.fullName]), '(no driver)');
+  useBusDriver();
   render();
 }
+
+// Pre-selects the chosen bus's usual driver; the conductor can change it before starting.
+function useBusDriver() {
+  const bus = startOptions?.buses.find((b) => b.id === Number($('bus').value));
+  $('driver').value = bus?.driverId ? String(bus.driverId) : '';
+}
+$('bus').addEventListener('change', useBusDriver);
 
 $('startForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   try {
-    const t = await api('POST', '/trips', { busId: Number($('bus').value), routeId: Number($('route').value), direction: $('direction').value });
+    const t = await api('POST', '/trips', {
+      busId: Number($('bus').value), routeId: Number($('route').value), direction: $('direction').value,
+      driverId: $('driver').value ? Number($('driver').value) : undefined,
+    });
     await openTrip(t.id);
     render();
   } catch (err) { say(err instanceof Offline ? 'Starting a trip needs internet.' : err.message, 'err'); }
